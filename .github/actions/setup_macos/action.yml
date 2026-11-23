@@ -109,8 +109,8 @@ runs:
       run: |
         echo "::group::Install ctcache for lint"
         # https://github.com/matus-chochlik/ctcache
-        # --no-deps: ctcache declares flask as a dependency, 
-        # and installing it can drag in a blinker version that conflicts 
+        # --no-deps: ctcache declares flask as a dependency,
+        # and installing it can drag in a blinker version that conflicts
         # with a Homebrew-provided one.
         # clang_tidy_cache.py imports neither flask nor requests at
         # module load time, so skipping them is safe.

@@ -58,7 +58,13 @@ def find_source_files(args):
         '**/*.py', '**/*.cpp', '**/*.hpp', '**/*.c', '**/*.h',
         '**/*.cxx', '**/*.hxx', '**/*.mm', '**/*.cu', '**/*.sh',
         '**/Makefile', '**/makefile', '**/CMakeLists.txt',
-        '.github/workflows/*.yml'
+        # glob skips dot directories, so the agent harness and the CI
+        # configuration are named explicitly.
+        '.github/**/*.yml', '.github/**/*.yaml', '.github/**/*.md',
+        '.claude/**/*.md', '.claude/**/*.json', '.claude/**/*.py',
+        '.claude/**/*.sh', '.codex/**/*.json', '.codex/**/*.toml',
+        '.cursor/**/*.json', '.cursor/**/*.mdc', '.agents/**/*.md',
+        'CLAUDE.md',
     ]
 
     exclude_dirs = [d + '/' for d in args.exclude_dirs.split(',')]
@@ -96,7 +102,7 @@ def parse_arguments():
     parser.add_argument(
         '--exclude-dirs',
         action='store',
-        default='build,thirdparty,tmp',
+        default='build,thirdparty,tmp,.claude/worktrees',
         help='comma-separated list for directories to be excluded'
     )
     parser.add_argument(
