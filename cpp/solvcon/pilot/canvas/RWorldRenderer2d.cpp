@@ -606,10 +606,7 @@ QPointF place_label_block(
 
 QPointF RWorldRenderer2d::map(double world_x, double world_y) const
 {
-    double screen_x = 0.0;
-    double screen_y = 0.0;
-    m_view.screen_from_world(world_x, world_y, screen_x, screen_y);
-    return QPointF(screen_x, screen_y);
+    return m_view.screen_from_world(Point3dFp64(world_x, world_y)).asQPointF();
 }
 
 void RWorldRenderer2d::paint(QPainter & painter) const
@@ -629,8 +626,8 @@ void RWorldRenderer2d::paint(QPainter & painter) const
     std::shared_ptr<SegmentPadFp64> segments = m_world->collect_live_segments();
     for (size_t i = 0; i < segments->size(); ++i)
     {
-        painter.drawLine(map(segments->x0(i), segments->y0(i)),
-                         map(segments->x1(i), segments->y1(i)));
+        painter.drawLine(m_view.screen_from_world(segments->p0(i)).asQPointF(),
+                         m_view.screen_from_world(segments->p1(i)).asQPointF());
     }
 
     // Cubic Beziers; QPainterPath flattens them adaptively, so no sampling.
@@ -641,8 +638,10 @@ void RWorldRenderer2d::paint(QPainter & painter) const
         for (size_t i = 0; i < curves->size(); ++i)
         {
             Bezier3dFp64 const c = curves->get(i);
-            path.moveTo(map(c.x0(), c.y0()));
-            path.cubicTo(map(c.x1(), c.y1()), map(c.x2(), c.y2()), map(c.x3(), c.y3()));
+            path.moveTo(m_view.screen_from_world(c.p0()).asQPointF());
+            path.cubicTo(m_view.screen_from_world(c.p1()).asQPointF(),
+                         m_view.screen_from_world(c.p2()).asQPointF(),
+                         m_view.screen_from_world(c.p3()).asQPointF());
         }
         painter.setBrush(Qt::NoBrush); // stroke the outline only, never fill
         painter.drawPath(path);
@@ -659,7 +658,7 @@ void RWorldRenderer2d::paint(QPainter & painter) const
         painter.setPen(point_pen);
         for (size_t i = 0; i < points->size(); ++i)
         {
-            painter.drawPoint(map(points->x(i), points->y(i)));
+            painter.drawPoint(m_view.screen_from_world(points->get(i)).asQPointF());
         }
     }
 }
