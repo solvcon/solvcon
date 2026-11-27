@@ -338,7 +338,7 @@ void R2DWidget::paintDrawPreview(QPainter & painter) const
     {
         return;
     }
-    std::array<DrawPoint, 2> const points{{{m_draw_start.x(), m_draw_start.y()}, {m_draw_current.x(), m_draw_current.y()}}};
+    std::array<Point3dFp64, 2> const points{m_draw_start, m_draw_current};
     m_tool->paint_preview(painter, m_view, qcolor(m_palette.draw_preview), points);
 }
 
@@ -448,11 +448,11 @@ small_vector<R2DWidget::EditNode> R2DWidget::editNodes() const
     // are the piece endpoints, with the ends that two pieces share listed once.
     // Nodes are compared exactly in world coordinates, so distinct endpoints
     // that land close on screen still count as their own nodes.
-    auto add_node = [&nodes](auto const & p, ShapePointRef const & ref)
+    auto add_node = [&nodes](Point3dFp64 const & p, ShapePointRef const & ref)
     {
         for (EditNode const & n : nodes)
         {
-            if (n.p.x() == p.x() && n.p.y() == p.y())
+            if (n.p == p)
             {
                 return;
             }
@@ -893,9 +893,7 @@ void R2DWidget::mouseReleaseEvent(QMouseEvent * event)
 
         if (m_world && drag_px >= MIN_DRAW_DRAG_PX)
         {
-            std::array<DrawPoint, 2> const points{
-                {{m_draw_start.x(), m_draw_start.y()},
-                 {m_draw_current.x(), m_draw_current.y()}}};
+            std::array<Point3dFp64, 2> const points{m_draw_start, m_draw_current};
             m_tool->commit(*m_world, points);
         }
 
