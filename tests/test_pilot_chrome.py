@@ -91,7 +91,29 @@ class ChromeTC(unittest.TestCase):
         first = self.sub.systemMenu().actions()[0]
         self.assertEqual("Detach to Own Window", first.text())
 
-    def test_a_docked_panel_wears_the_bar_and_a_floating_one_does_not(self):
+    def test_a_floating_panel_keeps_the_bar_without_a_native_frame(self):
+        # Qt gives a floating dock a frame of the window system only off
+        # X11 and Wayland; elsewhere it draws a plain title of its own.
+        main = self.mgr.mainWindow
+        dock = next(d for d in main.findChildren(QDockWidget)
+                    if "Console" == d.windowTitle())
+        bar = dock.titleBarWidget()
+        dock.setFloating(True)
+        _settle()
+        if panel.native_float_frame():
+            self.assertIsNone(dock.titleBarWidget())
+        else:
+            self.assertIs(bar, dock.titleBarWidget())
+            self.assertFalse(bar.isHidden())
+            self.assertEqual("Dock Console",
+                             bar.buttons['float'].accessibleName())
+        dock.setFloating(False)
+        _settle()
+        self.assertIs(bar, dock.titleBarWidget())
+        self.assertEqual("Float Console",
+                         bar.buttons['float'].accessibleName())
+
+    def test_a_docked_panel_wears_the_bar(self):
         main = self.mgr.mainWindow
         dock = next(d for d in main.findChildren(QDockWidget)
                     if "Console" == d.windowTitle())
@@ -102,12 +124,6 @@ class ChromeTC(unittest.TestCase):
                          bar.buttons['close'].accessibleName())
         self.assertEqual(_style.chrome_metrics()['bar_height'],
                          bar.height())
-        dock.setFloating(True)
-        _settle()
-        self.assertIsNone(dock.titleBarWidget())
-        dock.setFloating(False)
-        _settle()
-        self.assertIs(bar, dock.titleBarWidget())
 
     def test_app_config_names_the_window_it_follows(self):
         config = _gui.controller.app_config

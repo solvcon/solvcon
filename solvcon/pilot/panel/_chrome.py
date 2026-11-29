@@ -9,7 +9,7 @@ right.
 """
 
 from PySide6.QtCore import QEvent, QPointF, QSize, Qt, QTimer
-from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QDockWidget, QHBoxLayout, QLabel,
                                QSizePolicy, QToolButton, QWidget)
 
@@ -21,11 +21,22 @@ from . import _app_widgets
 __all__ = [
     'DockChrome',
     'DockTitleBar',
+    'native_float_frame',
     'set_dock_note',
 ]
 
 #: The property of a dock that holds the note of its bar.
 _NOTE = "chromeNote"
+
+
+def native_float_frame():
+    """Whether a floating dock gets the frame of the window system.
+
+    Qt gives it one on macOS and Windows.  On X11 and Wayland Qt draws a
+    plain title of its own instead, so the bar stays on there.
+    """
+    name = QGuiApplication.platformName().lower()
+    return not ('xcb' == name or name.startswith('wayland'))
 
 
 def _glyph(name, color, size, ratio):
@@ -59,8 +70,10 @@ def _glyph(name, color, size, ratio):
 class DockTitleBar(_style.PaletteStyle, QWidget):
     """The title bar of a docked panel.
 
-    It stands in for the title bar of the dock only while the dock is
-    docked; a floating dock gets the native frame of its platform back.
+    It stands in for the title bar of the dock while the dock is docked.
+    A floating dock gets the native frame of its platform back where
+    there is one (see :func:`native_float_frame`) and keeps the bar
+    elsewhere.
 
     :param dock: The ``QDockWidget`` it is the bar of.
     """
@@ -98,6 +111,8 @@ class DockTitleBar(_style.PaletteStyle, QWidget):
         for label in (self.title, self.note):
             label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         dock.windowTitleChanged.connect(self._on_title)
+        dock.topLevelChanged.connect(
+            lambda _: self._on_title(self.dock.windowTitle()))
         dock.featuresChanged.connect(self._on_features)
         self._on_title(dock.windowTitle())
         self._on_features(dock.features())
@@ -113,7 +128,8 @@ class DockTitleBar(_style.PaletteStyle, QWidget):
     def _on_title(self, title):
         self.title.setText(title)
         self.dock.setAccessibleName(title)
-        for name, verb in (('float', "Float"), ('close', "Close")):
+        float_verb = "Dock" if self.dock.isFloating() else "Float"
+        for name, verb in (('float', float_verb), ('close', "Close")):
             self.buttons[name].setToolTip(f"{verb} the {title} panel")
             self.buttons[name].setAccessibleName(f"{verb} {title}")
 
@@ -209,6 +225,8 @@ class DockChrome(base.PilotFeature):
     def _dress(dock):
         bar = DockTitleBar(dock)
         dock.setTitleBarWidget(bar)
+        if not native_float_frame():
+            return
 
         def on_float(floating, dock=dock, bar=bar):
             # The native frame moves and resizes a floating panel as its
