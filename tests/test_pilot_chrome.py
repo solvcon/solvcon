@@ -91,6 +91,13 @@ class ChromeTC(unittest.TestCase):
         first = self.sub.systemMenu().actions()[0]
         self.assertEqual("Detach to Own Window", first.text())
 
+    def test_the_system_menu_shows_no_platform_icons(self):
+        actions = [a for a in self.sub.systemMenu().actions()
+                   if not a.icon().isNull()]
+        self.assertTrue(actions)
+        for action in actions:
+            self.assertFalse(action.isIconVisibleInMenu(), action.text())
+
     def test_a_floating_panel_keeps_the_bar_without_a_native_frame(self):
         # Qt gives a floating dock a frame of the window system only off
         # X11 and Wayland; elsewhere it draws a plain title of its own.
