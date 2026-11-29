@@ -70,7 +70,7 @@ class ResultsTC(unittest.TestCase):
                 self.assertEqual(panel.pending_row(row.label, row.exact),
                                  row)
                 self.assertNotEqual('muted', row.exact.tone)
-        self.assertEqual((('mass drift', "-"), ('CFL', "-")), res.rows)
+        self.assertEqual((('mass change', "-"), ('CFL', "-")), res.rows)
         self.assertEqual(panel.PENDING_NOTE, res.note)
 
     def test_a_fit_through_too_few_crossings_reads_not_formed(self):
@@ -98,12 +98,14 @@ class ResultsTC(unittest.TestCase):
         self.assertEqual(panel.tone_of(fit.error), row.error.tone)
         self.assertIn(f"{fit.npoint} crossings", row.computed.tip)
 
-    def test_the_run_rows_read_the_mass_drift_and_the_cfl(self):
+    def test_the_run_rows_read_the_mass_change_and_the_cfl(self):
+        # The inlets feed the denser zones as they fill, so the mass grows;
+        # it is no conservation error.
         records = self.marched.history.records
-        drift = (records[-1].mass - records[0].mass) / records[0].mass
+        change = (records[-1].mass - records[0].mass) / records[0].mass
         rows = dict(_presenter.results(self.marched, 'density').rows)
-        self.assertEqual(panel.format_signed(drift), rows['mass drift'])
-        self.assertTrue(rows['mass drift'].startswith("+"))
+        self.assertEqual(panel.format_signed(change), rows['mass change'])
+        self.assertTrue(rows['mass change'].startswith("+"))
         low, high = records[-1].cfl_min, records[-1].cfl_max
         self.assertEqual(f"{low:.2f} to {high:.2f}", rows['CFL'])
 

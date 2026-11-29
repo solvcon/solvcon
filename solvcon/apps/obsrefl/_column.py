@@ -16,9 +16,9 @@ __all__ = [
 
 class ResultsCard(panel.ResultsCard):
     """The verdict of the run: the field computed in each zone against the
-    analytic value and the error between them, the fitted reflected shock
+    analytic value and the error between them, the fitted incident shock
     against the exact one, and the figures of the run, such as the mass
-    drift and the CFL range.
+    change and the CFL range.
     """
 
     SECTIONS = (('zones', "Zones"), ('fits', "Shock fit"))

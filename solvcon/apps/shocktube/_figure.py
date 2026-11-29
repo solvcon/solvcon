@@ -253,13 +253,13 @@ class ProfilePlot(QWidget):
             return []
         xs, values = self.points
         it = int(np.argmin(np.abs(xs - x)))
-        lines = [f"x = {xs[it]:.4g}", f"march {values[name][it]:.5g}"]
+        lines = [f"x = {xs[it]:.4g}", f"computed {values[name][it]:.5g}"]
         if self.exact is not None:
             exact = np.interp(xs[it], self.exact[0], self.exact[1][name])
             lines.append(f"exact {exact:.5g}")
         residual = self.residual(name)
         if residual is not None:
-            lines.append(f"march - mean {residual[it]:+.2e}")
+            lines.append(f"computed - exact cell mean {residual[it]:+.2e}")
         return lines
 
     def _hit(self, pos):

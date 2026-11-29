@@ -110,7 +110,7 @@ class ReflectionAppTC(_AppFixture, unittest.TestCase):
         self.assertEqual(("Finished", 'good'), strip.pill())
         self.assertEqual("Run again", strip.buttons['run'].text())
         self.assertTrue(self.app.window.figure.caption.text().startswith(
-            "density, step 20:"))
+            "density, step 20, t = "))
 
     def test_no_pilot_shortcut_takes_the_run_keys(self):
         # A posted key is offered to the shortcuts of the pilot first, as a

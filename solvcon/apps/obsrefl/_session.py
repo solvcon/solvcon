@@ -117,6 +117,11 @@ class ReflectionSession(object):
         return self.analysis.field
 
     @property
+    def time(self):
+        """The time marched so far."""
+        return self.step * float(self.shock.svr.time_increment)
+
+    @property
     def finished(self):
         """Whether the run has ended."""
         return self.stop_reason is not None

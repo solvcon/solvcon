@@ -32,7 +32,7 @@ __all__ = [
 ]
 
 #: The rows of the fits table, in the order the card shows them.
-FIT_LABELS = ('shock angle', 'wall x')
+FIT_LABELS = ('incident shock angle', 'wall x')
 
 
 def _no_cells(zone):
@@ -70,7 +70,8 @@ def _zone_rows(session, infos):
 
 
 def _fit_rows(session):
-    """Return the rows of the fitted shock angle and its wall abscissa.
+    """Return the rows of the fitted incident-shock angle and where the
+    incident shock meets the wall.
 
     Both come off the one line fitted through the density crossings, so
     a line that has not formed leaves both without a value.
@@ -113,14 +114,19 @@ def _fit_rows(session):
 
 
 def _run_rows(session):
-    """Return the ``(label, text)`` rows of the run figures: the mass drift
-    since the first record, signed, and the CFL range of the last one."""
+    """Return the ``(label, text)`` rows of the run figures: the mass change
+    since the first record, signed, and the CFL range of the last one.
+
+    The domain takes gas in through its inlets and lets it out through its
+    outlet, so its mass changes as the denser zones fill; the figure says
+    how far the run is from steady, not how well it conserves.
+    """
     records = session.history.records
     if not records:
-        return (('mass drift', "-"), ('CFL', "-"))
+        return (('mass change', "-"), ('CFL', "-"))
     first, last = records[0], records[-1]
-    drift = (last.mass - first.mass) / first.mass
-    return (('mass drift', panel.format_signed(drift)),
+    change = (last.mass - first.mass) / first.mass
+    return (('mass change', panel.format_signed(change)),
             ('CFL', f"{last.cfl_min:.2f} to {last.cfl_max:.2f}"))
 
 
@@ -201,8 +207,8 @@ def field_frame(session, display):
     cells = None
     if display.mark_cells:
         cells = np.nonzero(analysis.profile_cells(height))[0].astype('int64')
-    caption = (f"{label}, step {session.step}: "
-               f"{panel.format_number(vmin)} to "
+    caption = (f"{label}, step {session.step}, t = {session.time:.4g}, "
+               f"range {panel.format_number(vmin)} to "
                f"{panel.format_number(vmax)}")
     return _viewmodel.FieldFrame(
         name=name, label=label, values=values, lo=lo, hi=hi,
@@ -308,7 +314,7 @@ def strip_state(session, state, failure='', dirty=False, can_reset=True):
     dt = float(session.shock.svr.time_increment)
     return panel.StripState(
         state=state, step=session.step, max_steps=session.max_steps,
-        time=session.step * dt, t_end=session.max_steps * dt,
+        time=session.time, t_end=session.max_steps * dt,
         failure=failure, dirty=dirty, can_reset=can_reset)
 
 

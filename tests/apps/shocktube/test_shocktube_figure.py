@@ -46,7 +46,7 @@ class FigureTC(unittest.TestCase):
 
     def test_the_legend_names_its_curves(self):
         legend = self.figure.legend
-        legend.set_entries([('line', "exact"), ('marker', "CESE")])
+        legend.set_entries([('line', "exact"), ('marker', "computed")])
         self.assertGreater(legend.sizeHint().width(), 0)
         self.assertFalse(legend.grab().isNull())
 

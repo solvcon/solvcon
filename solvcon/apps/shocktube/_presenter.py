@@ -20,7 +20,7 @@ from . import _setup
 from . import _viewmodel
 
 __all__ = [
-    'MARCH_LABEL',
+    'RUN_LABEL',
     'ShockTubePresenter',
     'display_summary',
     'numerics_summary',
@@ -31,8 +31,8 @@ __all__ = [
     'xt_frame',
 ]
 
-#: What the legend and the x-t diagram call the run.
-MARCH_LABEL = "CESE"
+#: What the legend, the x-t diagram, and the readout call the run.
+RUN_LABEL = "computed"
 #: The points the exact solution is drawn through.
 EXACT_POINTS = 801
 
@@ -186,7 +186,7 @@ def profile_frame(session, display, problem="Sod"):
         reference=analysis.means(time),
         fronts=tuple(session.exact.positions(time)),
         x0=session.exact.x0,
-        legend=(('line', line), ('marker', MARCH_LABEL)), caption=caption)
+        legend=(('line', line), ('marker', RUN_LABEL)), caption=caption)
 
 
 def xt_frame(session):
@@ -205,7 +205,7 @@ def xt_frame(session):
         waves=tuple((wave.kind, wave.speeds) for wave in exact.waves
                     if 'vacuum' != wave.kind),
         x0=exact.x0, t_end=session.t_end,
-        label=f"density, {MARCH_LABEL}")
+        label=f"density, {RUN_LABEL}")
 
 
 def strip_state(session, state, failure='', dirty=False, can_reset=True):
