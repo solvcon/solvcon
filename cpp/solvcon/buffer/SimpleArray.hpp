@@ -2148,7 +2148,7 @@ public:
     }
 
     SimpleArray(SimpleArray const & other)
-        : m_buffer(other.m_buffer->clone())
+        : m_buffer(other.m_buffer ? other.m_buffer->clone() : nullptr)
         , m_shape(other.m_shape)
         , m_stride(other.m_stride)
         , m_nghost(other.m_nghost)
