@@ -9,6 +9,7 @@
 #include <cmath>
 #include <utility>
 
+#include <QAction>
 #include <QApplication>
 #include <QChildEvent>
 #include <QColor>
@@ -18,6 +19,7 @@
 #include <QHoverEvent>
 #include <QMdiArea>
 #include <QMdiSubWindow>
+#include <QMenu>
 #include <QMetaObject>
 #include <QMouseEvent>
 #include <QPainter>
@@ -390,6 +392,14 @@ void RChromeFilter::dress(QMdiSubWindow * subwin)
     subwin->setStyle(m_style);
     subwin->setAttribute(Qt::WA_Hover, true);
     subwin->installEventFilter(this);
+    // The platform icons of the system menu do not match the glyphs of the bar.
+    if (QMenu * menu = subwin->systemMenu())
+    {
+        for (QAction * action : menu->actions())
+        {
+            action->setIconVisibleInMenu(false);
+        }
+    }
 }
 
 bool RChromeFilter::onSubWindow(QMdiSubWindow * subwin, QEvent * event)
