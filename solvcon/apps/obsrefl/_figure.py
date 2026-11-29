@@ -58,9 +58,7 @@ class ReflectionFigure(pilot.PaletteStyle, QWidget):
         self._gauge = None
         self._probing = True
         self._pinning = True
-        #: Whether a click fixed :attr:`probe_target`, which hovering then
-        #: leaves alone.
-        self.probe_pinned = False
+        self._pinned = False
         #: ``(cell, (x, y))`` of the body cell and the point under the
         #: cursor, or None.
         self.probe_target = None
@@ -108,12 +106,25 @@ class ReflectionFigure(pilot.PaletteStyle, QWidget):
         self.domain.hovered.connect(self._on_hovered)
         self.domain.left.connect(self._on_left)
         self.domain.clicked.connect(self._on_clicked)
+        # Escape lets a pin go before it resets the camera.
+        self.domain.escaped.connect(self._release_probe)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
         layout.addWidget(self.splitter)
         self.setBackgroundRole(QPalette.Base)
         self.setAutoFillBackground(True)
         self._apply_style()
+
+    @property
+    def probe_pinned(self):
+        """Whether a click fixed :attr:`probe_target`, which hovering then
+        leaves alone."""
+        return self._pinned
+
+    @probe_pinned.setter
+    def probe_pinned(self, on):
+        self._pinned = on
+        self.domain.hold_escape = on
 
     def _apply_style(self):
         """Set the caption in the ink of the ground it sits on."""

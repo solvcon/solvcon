@@ -52,8 +52,9 @@ def build_view():
 
 class _HoverFilter(QObject):
     """Hand the moves of the cursor over the view to its host while no
-    button is down, and the clicks of the left button; a drag still
-    navigates the view and is neither a hover nor a click.
+    button is down, the clicks of the left button, and Escape while the
+    host sets :attr:`DomainView.hold_escape`; a drag still navigates the
+    view and is neither a hover nor a click.
 
     :param host: The :class:`DomainView` whose signals fire.
     """
@@ -65,6 +66,9 @@ class _HoverFilter(QObject):
         super().__init__(host)
         self._host = host
         self._pressed = None
+        # Escape stays taken from its first press to its release, so a key
+        # held after the pin lets go does not repeat into a camera reset.
+        self._escape_held = False
 
     def eventFilter(self, watched, event):
         kind = event.type()
@@ -83,7 +87,29 @@ class _HoverFilter(QObject):
             self._pressed = None
         elif QEvent.Leave == kind:
             self._host.left.emit()
+        elif QEvent.FocusOut == kind:
+            # The release of a held Escape goes elsewhere after this.
+            self._escape_held = False
+        elif (kind in (QEvent.ShortcutOverride, QEvent.KeyPress,
+                       QEvent.KeyRelease)
+              and Qt.Key_Escape == event.key()):
+            return self._on_escape(kind, event)
         return False
+
+    def _on_escape(self, kind, event):
+        if QEvent.KeyRelease == kind:
+            if not event.isAutoRepeat():
+                self._escape_held = False
+            return False
+        if not (self._escape_held or self._host.hold_escape):
+            return False
+        # Escape resets the camera through a shortcut; taking the override
+        # first lets the key reach the view as a press.
+        if QEvent.KeyPress == kind and not self._escape_held:
+            self._escape_held = True
+            self._host.escaped.emit()
+        event.accept()
+        return True
 
 
 class DomainView(QWidget):
@@ -121,6 +147,12 @@ class DomainView(QWidget):
     #: Fired with the pixel ``(x, y)`` of a click of the left button that
     #: did not drag.
     clicked = Signal(int, int)
+    #: Fired when Escape is pressed over the view while
+    #: :attr:`hold_escape` is set.
+    escaped = Signal()
+    #: Whether Escape goes to :attr:`escaped` rather than to the camera
+    #: reset; the owner sets it, such as while a probe is pinned.
+    hold_escape = False
 
     def __init__(self, parent=None, mgr=None):
         super().__init__(parent)

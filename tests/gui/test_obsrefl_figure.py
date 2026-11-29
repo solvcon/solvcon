@@ -20,7 +20,7 @@ try:
     from solvcon import pilot
     if pilot.enable:
         from PySide6.QtCore import QEvent, QPointF, Qt
-        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtGui import QKeyEvent, QMouseEvent
         from PySide6.QtWidgets import QApplication
         from solvcon.apps.obsrefl import _figure, _session, _viewmodel
 except ImportError:
@@ -228,6 +228,32 @@ class ReflectionProbeTC(unittest.TestCase):
         # A drag navigates and does not move the pin.
         _click(view, at=_at(view, 0.4, 0.4), drag=30.0)
         self.assertEqual(pinned, self.figure.probe_target)
+
+    def test_escape_lets_a_pin_go_before_it_resets_the_camera(self):
+        # The events go to the view itself: the shortcut map that
+        # QTest.keyClick goes through needs a focused, active window, which
+        # the windows of the tests kept off the screen never are.
+        view = self.figure.domain.widget
+
+        def escape(kind, repeat=False):
+            event = QKeyEvent(kind, Qt.Key_Escape, Qt.NoModifier, "",
+                              repeat)
+            event.ignore()
+            QApplication.sendEvent(view, event)
+            return event.isAccepted()
+
+        _click(view)
+        self.assertTrue(self.figure.probe_pinned)
+        # Taking the override keeps the shortcut from resetting the camera.
+        self.assertTrue(escape(QEvent.ShortcutOverride))
+        escape(QEvent.KeyPress)
+        self.assertFalse(self.figure.probe_pinned)
+        self.assertIsNone(self.figure.probe_target)
+        # A key held down repeats; the repeats stay off the camera.
+        self.assertTrue(escape(QEvent.ShortcutOverride, repeat=True))
+        escape(QEvent.KeyRelease)
+        # With nothing pinned, Escape goes to the camera again.
+        self.assertFalse(escape(QEvent.ShortcutOverride))
 
     def test_a_click_off_the_domain_lets_the_pin_go(self):
         view = self.figure.domain.widget
