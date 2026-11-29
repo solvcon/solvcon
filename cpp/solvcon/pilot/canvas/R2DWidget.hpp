@@ -76,13 +76,13 @@ public:
     void setSelectedShape(int32_t shape_id);
 
     /**
-     * Id of the path shown in node-edit mode with its nodes and handles, or
-     * -1 when the mode is off. Double-click or Enter on a path enters it; Esc
-     * or a click outside the path leaves it.
+     * Id of the shape shown in node-edit mode with its nodes and handles, or
+     * -1 when the mode is off. Double-click or Enter on a shape enters it; Esc
+     * or a click outside the shape leaves it.
      */
     int32_t editingShape() const;
 
-    /// Enter node-edit mode on a live path, or leave it with a negative id. Other ids are ignored.
+    /// Enter node-edit mode on a live shape, or leave it with a negative id. Other ids are ignored.
     void setEditingShape(int32_t shape_id);
 
     /**
@@ -201,7 +201,11 @@ private:
      */
     void paintNodeEdit(QPainter & painter) const;
 
-    /// True when `shape_id` is a live path that node-edit mode can show.
+    /**
+     * True when `shape_id` is a live shape with segments or curves, which
+     * node-edit mode can show. Moving a node of a rectangle or an ellipse
+     * turns it into a polygon or a path (see World::move_shape_points).
+     */
     bool isEditable(int32_t shape_id) const;
 
     /// A distinct node of the node-edit path and one control point at it.
@@ -309,7 +313,7 @@ private:
     Point3dFp64 m_draw_current{0.0, 0.0}; ///< Live pointer, world coordinates.
 
     int32_t m_selected = -1; ///< Select-tool selected shape id, or -1.
-    int32_t m_editing = -1; ///< Path shown in node-edit mode, or -1.
+    int32_t m_editing = -1; ///< Shape shown in node-edit mode, or -1.
     small_vector<ShapePointRef> m_edit_nodes; ///< One control point at each selected node.
     std::optional<ShapePointRef> m_edit_handle; ///< Selected curve handle, if any.
     ShapePointRefPad m_edit_dragging_points; ///< Control points the Node or Handle drag moves.

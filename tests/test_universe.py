@@ -1366,6 +1366,85 @@ class WorldMovePointsTC(unittest.TestCase):
             self.w.move_shape_points(self.sid, self.SHARED_NODE, 1, 1)
 
 
+class WorldMovePointsRetypeTC(unittest.TestCase):
+    """move_shape_points on a shape whose type fixes its geometry: the
+    shape takes the general type its new geometry still fits."""
+
+    # The corner (2, 1) of add_rectangle(0, 0, 2, 1), where its second
+    # segment ends and its third begins.
+    CORNER = _refs((1, PT.SEGMENT_P1), (2, PT.SEGMENT_P0))
+
+    def setUp(self):
+        self.w = solvcon.WorldFp64()
+
+    def _corners(self, sid):
+        return [list(v) for v in self.w.shape_rings(sid)[0]["vertices"]]
+
+    def test_a_rectangle_becomes_a_polygon(self):
+        sid = self.w.add_rectangle(0, 0, 2, 1)
+        self.w.move_shape_points(sid, self.CORNER, 1, 1)
+        self.assertEqual(self.w.shape_type_of(sid), "polygon")
+        rings = self.w.shape_rings(sid)
+        self.assertEqual(len(rings), 1)
+        self.assertEqual(rings[0]["role"], "outer")
+        self.assertEqual(self._corners(sid),
+                         [[0, 0], [2, 0], [3, 2], [0, 1]])
+
+    def test_a_square_becomes_a_polygon(self):
+        sid = self.w.add_square(0, 0, 1)
+        self.w.move_shape_points(sid, _refs((0, PT.SEGMENT_P0)), 1, 0)
+        self.assertEqual(self.w.shape_type_of(sid), "polygon")
+
+    def test_an_ellipse_and_a_circle_become_paths(self):
+        for sid in (self.w.add_ellipse(0, 0, 2, 1),
+                    self.w.add_circle(5, 0, 1)):
+            self.w.move_shape_points(sid, _refs((0, PT.B3CURVE_P1)), 0, 1)
+            self.assertEqual(self.w.shape_type_of(sid), "path")
+
+    def test_other_types_keep_their_type(self):
+        shapes = {
+            "line": self.w.add_line(0, 0, 1, 0),
+            "polyline": self.w.add_polyline([[0, 0], [1, 0], [1, 1]]),
+            "polygon": self.w.add_polygon([[0, 0], [1, 0], [1, 1]]),
+            "triangle": self.w.add_triangle(0, 0, 1, 0, 0, 1),
+        }
+        for name, sid in shapes.items():
+            self.w.move_shape_points(sid, _refs((0, PT.SEGMENT_P0)), 1, 1)
+            self.assertEqual(self.w.shape_type_of(sid), name)
+
+    def test_undo_restores_the_type_and_redo_retypes(self):
+        sid = self.w.add_rectangle(0, 0, 2, 1)
+        before = self._corners_of_segments()
+        self.w.begin_operation()
+        for _ in range(3):
+            self.w.move_shape_points(sid, self.CORNER, 1, 0)
+        self.w.end_operation()
+        after = self._corners_of_segments()
+
+        self.w.undo()
+        self.assertEqual(self.w.shape_type_of(sid), "rectangle")
+        self.assertEqual(self._corners_of_segments(), before)
+        self.w.redo()
+        self.assertEqual(self.w.shape_type_of(sid), "polygon")
+        self.assertEqual(self._corners_of_segments(), after)
+
+    def test_a_drag_back_to_the_start_still_undoes(self):
+        sid = self.w.add_circle(0, 0, 1)
+        self.w.begin_operation()
+        self.w.move_shape_points(sid, _refs((0, PT.B3CURVE_P1)), 1, 0)
+        self.w.move_shape_points(sid, _refs((0, PT.B3CURVE_P1)), -1, 0)
+        self.w.end_operation()
+        self.assertEqual(self.w.shape_type_of(sid), "path")
+        # The undo step is the retype, not the creation of the circle.
+        self.w.undo()
+        self.assertTrue(self.w.shape_is_live(sid))
+        self.assertEqual(self.w.shape_type_of(sid), "circle")
+
+    def _corners_of_segments(self):
+        return [(s.x0, s.y0) for s in
+                (self.w.segment(i) for i in range(self.w.nsegment))]
+
+
 class WorldDescribeStateTC(unittest.TestCase):
     """describe_state(level="basic"): JSON serialization of visible state."""
 

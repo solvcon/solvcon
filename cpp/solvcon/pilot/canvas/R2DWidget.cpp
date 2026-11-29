@@ -177,8 +177,8 @@ void R2DWidget::setSelectedShape(int32_t shape_id)
 
 int32_t R2DWidget::editingShape() const
 {
-    // An undo can delete the path while m_editing still holds its id,
-    // so check it is still a live path.
+    // An undo can delete the shape while m_editing still holds its id,
+    // so check it is still live.
     return isEditable(m_editing) ? m_editing : -1;
 }
 
@@ -228,7 +228,7 @@ std::optional<Point3dFp64> R2DWidget::selectedHandle() const
 
 bool R2DWidget::isEditable(int32_t shape_id) const
 {
-    return shape_id >= 0 && m_world && m_world->shape_is_live(shape_id) && m_world->shape_type_of(shape_id) == ShapeType::PATH;
+    return shape_id >= 0 && m_world && m_world->shape_is_live(shape_id) && m_world->shape_type_of(shape_id) != ShapeType::POINT;
 }
 
 void R2DWidget::updateWorld(std::shared_ptr<WorldFp64> const & world)

@@ -629,7 +629,9 @@ public:
     /**
      * Move the given control points of a shape by (dx, dy), leaving the rest
      * in place. The oriented bounding box is refitted around the new geometry
-     * and keeps its orientation.
+     * and keeps its orientation. A RECTANGLE or SQUARE becomes a POLYGON, and
+     * an ELLIPSE or CIRCLE a PATH, since the moved points no longer keep the
+     * shape they had; an undo restores the type.
      *
      * @throw std::out_of_range if a reference falls outside the shape.
      */
@@ -927,6 +929,7 @@ private:
         ShapeOp op = ShapeOp::CREATE;
         int32_t shape_id = -1;
         ShapeType type = ShapeType::DEAD; ///< Shape type to restore on undo or redo.
+        ShapeType retype = ShapeType::DEAD; ///< Type a MOVE_POINTS turned the shape into, or DEAD when it kept its type.
 
         value_type dx = 0; ///< Net x of a TRANSLATE or MOVE_POINTS.
         value_type dy = 0; ///< Net y of a TRANSLATE or MOVE_POINTS.
@@ -944,6 +947,15 @@ private:
     void apply_rotate(int32_t shape_id, value_type angle, value_type cx, value_type cy);
     /// Move some control points of a shape, refit its oriented box, and reindex it.
     void translate_points(int32_t shape_id, ShapePointRefPad const & refs, value_type dx, value_type dy);
+    /**
+     * The type a shape of type @p type becomes once its control points move
+     * freely. A rectangle or square is no longer one after a corner moves,
+     * and an ellipse or circle no longer one after a control point moves;
+     * the other types stay what they are.
+     */
+    static ShapeType freeform_type(ShapeType type);
+    /// Set a shape's type, giving a shape that becomes a POLYGON its outer ring.
+    void set_shape_type(ShapeRecord & rec, ShapeType type);
     /**
      * Refit a shape's oriented bounding box tightly around its control
      * points, keeping the box's current orientation.
@@ -1441,8 +1453,44 @@ void World<T>::move_shape_points(int32_t shape_id, ShapePointRefPad const & refs
     {
         return;
     }
+    ShapeType const type = rec.type;
+    ShapeType const moved_type = freeform_type(type);
+    ShapeType const retype = moved_type == type ? ShapeType::DEAD : moved_type;
+    if (retype != ShapeType::DEAD)
+    {
+        set_shape_type(m_shape_registry[static_cast<size_t>(shape_id)], retype);
+    }
     translate_points(shape_id, refs, dx, dy);
-    record_op({.op = ShapeOp::MOVE_POINTS, .shape_id = shape_id, .dx = dx, .dy = dy, .refs = refs});
+    record_op({.op = ShapeOp::MOVE_POINTS, .shape_id = shape_id, .type = type, .retype = retype, .dx = dx, .dy = dy, .refs = refs});
+}
+
+template <typename T>
+ShapeType World<T>::freeform_type(ShapeType type)
+{
+    switch (type)
+    {
+    case ShapeType::RECTANGLE:
+    case ShapeType::SQUARE: return ShapeType::POLYGON;
+    case ShapeType::ELLIPSE:
+    case ShapeType::CIRCLE: return ShapeType::PATH;
+    default: return type;
+    }
+}
+
+template <typename T>
+void World<T>::set_shape_type(ShapeRecord & rec, ShapeType type)
+{
+    // The rectangle segments run counter-clockwise as one closed chain, which
+    // is the outer ring a POLYGON needs. The ring stays when an undo restores
+    // the rectangle, so a redo finds it in place.
+    if (type == ShapeType::POLYGON && rec.ring_count == 0)
+    {
+        rec.ring_offset = m_ring_registry.size();
+        rec.ring_count = 1;
+        rec.ring_ndim = 2;
+        m_ring_registry.push_back(RingEntry{.segment_offset = rec.segment_offset, .segment_count = rec.segment_count, .role = RingRole::OUTER});
+    }
+    rec.type = type;
 }
 
 template <typename T>
@@ -1559,6 +1607,11 @@ void World<T>::remove_shape(int32_t shape_id)
 template <typename T>
 bool World<T>::is_noop(ShapeOperationRecord const & rec)
 {
+    // A point drag that ends where it started still changed the shape's type.
+    if (rec.retype != ShapeType::DEAD)
+    {
+        return false;
+    }
     return ((rec.op == ShapeOp::TRANSLATE || rec.op == ShapeOp::MOVE_POINTS) && rec.dx == value_type(0) && rec.dy == value_type(0)) ||
            (rec.op == ShapeOp::ROTATE && rec.angle == value_type(0));
 }
@@ -1620,7 +1673,13 @@ void World<T>::undo_record(ShapeOperationRecord const & rec)
     case ShapeOp::REMOVE: revive_shape(rec.shape_id, rec.type); break;
     case ShapeOp::TRANSLATE: apply_translate(rec.shape_id, -rec.dx, -rec.dy); break;
     case ShapeOp::ROTATE: apply_rotate(rec.shape_id, -rec.angle, rec.cx, rec.cy); break;
-    case ShapeOp::MOVE_POINTS: translate_points(rec.shape_id, rec.refs, -rec.dx, -rec.dy); break;
+    case ShapeOp::MOVE_POINTS:
+        if (rec.retype != ShapeType::DEAD)
+        {
+            set_shape_type(m_shape_registry[static_cast<size_t>(rec.shape_id)], rec.type);
+        }
+        translate_points(rec.shape_id, rec.refs, -rec.dx, -rec.dy);
+        break;
     }
 }
 
@@ -1633,7 +1692,13 @@ void World<T>::redo_record(ShapeOperationRecord const & rec)
     case ShapeOp::REMOVE: kill_shape(rec.shape_id); break;
     case ShapeOp::TRANSLATE: apply_translate(rec.shape_id, rec.dx, rec.dy); break;
     case ShapeOp::ROTATE: apply_rotate(rec.shape_id, rec.angle, rec.cx, rec.cy); break;
-    case ShapeOp::MOVE_POINTS: translate_points(rec.shape_id, rec.refs, rec.dx, rec.dy); break;
+    case ShapeOp::MOVE_POINTS:
+        if (rec.retype != ShapeType::DEAD)
+        {
+            set_shape_type(m_shape_registry[static_cast<size_t>(rec.shape_id)], rec.retype);
+        }
+        translate_points(rec.shape_id, rec.refs, rec.dx, rec.dy);
+        break;
     }
 }
 

@@ -210,20 +210,23 @@ class NodeEditTB:
 
 @testing.requires_live_window
 class R2DWidgetNodeEditTC(NodeEditTB, unittest.TestCase):
-    """Enter and leave node-edit mode on a path, and see its handles."""
+    """Enter and leave node-edit mode on a shape, and see its handles."""
 
-    def test_double_click_enters_only_on_a_path(self):
-        self._double_click(*self.ON_RECT)
-        self.assertEqual(self.widget.editingShape, -1)
+    def test_double_click_enters_on_a_path_or_a_basic_shape(self):
         self._double_click(*self.ON_PATH)
         self.assertEqual(self.widget.editingShape, self.path)
         self.assertEqual(self.widget.selectedShape, self.path)
+        self._double_click(*self.ON_RECT)
+        self.assertEqual(self.widget.editingShape, self.rect)
+        self.assertEqual(self.widget.selectedShape, self.rect)
 
-    def test_enter_key_enters_only_on_a_selected_path(self):
+    def test_enter_key_enters_only_on_a_selected_shape(self):
         from PySide6 import QtCore
-        self._click(*self.ON_RECT)
         _send_key(self.target, QtCore.Qt.Key_Return)
         self.assertEqual(self.widget.editingShape, -1)
+        self._click(*self.ON_RECT)
+        _send_key(self.target, QtCore.Qt.Key_Return)
+        self.assertEqual(self.widget.editingShape, self.rect)
         self._click(*self.ON_PATH)
         _send_key(self.target, QtCore.Qt.Key_Return)
         self.assertEqual(self.widget.editingShape, self.path)
@@ -259,7 +262,8 @@ class R2DWidgetNodeEditTC(NodeEditTB, unittest.TestCase):
         self.assertAlmostEqual(self.world.segment(0).x0, x0)
         self.assertEqual(self.widget.editingShape, self.path)
 
-    def test_only_a_live_path_can_enter(self):
+    def test_only_a_live_shape_can_enter(self):
+        self.world.remove_shape(self.rect)
         self.widget.editingShape = self.rect
         self.assertEqual(self.widget.editingShape, -1)
         self.widget.setDrawTool("circle")
@@ -384,6 +388,19 @@ class R2DWidgetNodeMoveTC(NodeEditTB, unittest.TestCase):
         self.assertEqual(curve, [(3, 1), (3, 3), (0, 3), (0, 0)])
         self.assertEqual(self._nodes(), [[3, 1]])
         self.assertEqual(self.widget.editingShape, self.path)
+
+    def test_dragging_a_rectangle_corner_makes_it_a_polygon(self):
+        # The corner (8, 1) of the rectangle, and one unit right of it.
+        self.widget.editingShape = self.rect
+        self._drag((260, 80), (280, 80))
+        self.assertEqual(self.world.shape_type_of(self.rect), "polygon")
+        corners = [list(v) for v in
+                   self.world.shape_rings(self.rect)[0]["vertices"]]
+        self.assertEqual(corners, [[6, 0], [8, 0], [9, 1], [6, 1]])
+        self.assertEqual(self.widget.editingShape, self.rect)
+
+        self.world.undo()
+        self.assertEqual(self.world.shape_type_of(self.rect), "rectangle")
 
     def test_dragging_a_handle_moves_only_it(self):
         self._drag(self.HANDLE, (140, 20))
