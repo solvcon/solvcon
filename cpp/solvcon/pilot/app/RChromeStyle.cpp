@@ -9,10 +9,12 @@
 #include <cmath>
 #include <utility>
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QChildEvent>
 #include <QColor>
+#include <QCoreApplication>
 #include <QEvent>
 #include <QFont>
 #include <QFontMetrics>
@@ -27,7 +29,10 @@
 #include <QPalette>
 #include <QPen>
 #include <QStyleFactory>
+#include <QStyleOptionTab>
 #include <QStyleOptionTitleBar>
+#include <QTabBar>
+#include <QToolButton>
 #include <QWidget>
 #include <Qt>
 
@@ -164,6 +169,74 @@ void draw_glyph(QPainter * painter, QRect const & box, int slot, bool restore, Q
     }
 }
 
+/// Whether @p widget is the tab bar of an area in tabbed view.
+bool is_area_tab_bar(QWidget const * widget)
+{
+    return qobject_cast<QTabBar const *>(widget) != nullptr && qobject_cast<QMdiArea const *>(widget->parentWidget()) != nullptr;
+}
+
+/// Whether @p tab is on a bar along the top, the only place the area puts its tabs that the chrome draws.
+bool is_north(QTabBar::Shape shape)
+{
+    return QTabBar::RoundedNorth == shape || QTabBar::TriangularNorth == shape;
+}
+
+bool is_north(QStyleOptionTab const * tab)
+{
+    return is_north(tab->shape);
+}
+
+/// Whether @p widget is the tab bar of an area in tabbed view along the top, which wears the chrome.
+bool is_north_area_bar(QWidget const * widget)
+{
+    return is_area_tab_bar(widget) && is_north(static_cast<QTabBar const *>(widget)->shape());
+}
+
+/// Whether @p widget is a button on a tab of an area in tabbed view.
+bool is_area_tab_button(QWidget const * widget)
+{
+    return widget != nullptr && is_area_tab_bar(widget->parentWidget());
+}
+
+QFont tab_font(QWidget const * widget, bool selected)
+{
+    QFont font = widget->font();
+    font.setPixelSize(ChromeMetrics::TITLE_PX);
+    font.setWeight(selected ? QFont::DemiBold : QFont::Normal);
+    return font;
+}
+
+/// The room a tab gives its close button, on its right.
+int tab_button_room(QStyleOptionTab const * tab)
+{
+    return tab->rightButtonSize.isEmpty() ? 0 : ChromeMetrics::BUTTON_SIDE + ChromeMetrics::BUTTON_GAP;
+}
+
+/// Lay out the tabs of @p bar and their buttons again, which QTabBar does on a change of style.
+void relayout(QTabBar * bar)
+{
+    QCoreApplication::postEvent(bar, new QEvent(QEvent::StyleChange));
+}
+
+/// Paint the ground of a hovered or pressed button and its glyph.
+void draw_button(QPainter * painter, QRect const & box, int slot, bool restore, BarInk const & ink, bool hovered, bool pressed)
+{
+    if (box.isEmpty())
+    {
+        return;
+    }
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    if (pressed || hovered)
+    {
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(pressed ? ink.press : ink.hover);
+        painter->drawRoundedRect(QRectF(box), 4.0, 4.0);
+    }
+    draw_glyph(painter, box, slot, restore, ink.glyph);
+    painter->restore();
+}
+
 } /* end namespace */
 
 bool chrome_enabled()
@@ -187,6 +260,21 @@ int RChromeStyle::pixelMetric(PixelMetric metric, QStyleOption const * option, Q
         if (PM_MdiSubWindowFrameWidth == metric)
         {
             return 1;
+        }
+    }
+    if (is_area_tab_bar(widget) || is_area_tab_button(widget))
+    {
+        switch (metric)
+        {
+        case PM_TabCloseIndicatorWidth:
+        case PM_TabCloseIndicatorHeight:
+            return ChromeMetrics::BUTTON_SIDE;
+        case PM_TabBarTabShiftHorizontal:
+        case PM_TabBarTabShiftVertical:
+        case PM_TabBarBaseOverlap:
+            return 0;
+        default:
+            break;
         }
     }
     return QProxyStyle::pixelMetric(metric, option, widget);
@@ -215,6 +303,19 @@ int RChromeStyle::styleHint(StyleHint hint, QStyleOption const * option, QWidget
         if (SH_WindowFrame_Mask == hint)
         {
             return 0;
+        }
+    }
+    if (is_area_tab_bar(widget))
+    {
+        switch (hint)
+        {
+        // The platform may put the close button first (macOS) and center or stretch the tabs.
+        case SH_TabBar_CloseButtonPosition:
+            return QTabBar::RightSide;
+        case SH_TabBar_Alignment:
+            return Qt::AlignLeft;
+        default:
+            break;
         }
     }
     return QProxyStyle::styleHint(hint, option, widget, ret);
@@ -311,33 +412,18 @@ void RChromeStyle::drawComplexControl(ComplexControl control, QStyleOptionComple
     QString const text = QFontMetrics(font).elidedText(bar->text, Qt::ElideRight, label.width());
     painter->drawText(label, Qt::AlignVCenter | Qt::AlignLeft, text);
 
-    painter->setRenderHint(QPainter::Antialiasing, true);
     bool const maximized = bar->titleBarState & Qt::WindowMaximized;
-    auto draw_button = [&](QRect const & box, int slot, bool hovered, bool pressed)
-    {
-        if (box.isEmpty())
-        {
-            return;
-        }
-        if (pressed || hovered)
-        {
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(pressed ? ink.press : ink.hover);
-            painter->drawRoundedRect(QRectF(box), 4.0, 4.0);
-        }
-        draw_glyph(painter, box, slot, maximized, ink.glyph);
-    };
     bool const over = bar->state & State_MouseOver;
     bool const sunken = bar->state & State_Sunken;
     SubControl const maxsub = maximized ? SC_TitleBarNormalButton : SC_TitleBarMaxButton;
     for (auto const & [sub, slot] : {std::pair{SC_TitleBarCloseButton, SLOT_CLOSE}, std::pair{maxsub, SLOT_MAXIMIZE}})
     {
         bool const hit = bar->activeSubControls & sub;
-        draw_button(subControlRect(control, option, sub, widget), slot, hit && over, hit && sunken);
+        draw_button(painter, subControlRect(control, option, sub, widget), slot, maximized, ink, hit && over, hit && sunken);
     }
     if (hasDetacher(widget))
     {
-        draw_button(slot_rect(rect, SLOT_DETACH), SLOT_DETACH, widget->property(HOVER_PROPERTY).toBool(), false);
+        draw_button(painter, slot_rect(rect, SLOT_DETACH), SLOT_DETACH, maximized, ink, widget->property(HOVER_PROPERTY).toBool(), false);
     }
     painter->restore();
 }
@@ -354,7 +440,120 @@ void RChromeStyle::drawPrimitive(PrimitiveElement element, QStyleOption const * 
         painter->restore();
         return;
     }
+    // RChromeFilter paints the ground of the whole bar, under the fades of the platform too.
+    bool const ground = PE_FrameTabBarBase == element || PE_IndicatorTabTearLeft == element || PE_IndicatorTabTearRight == element;
+    if (ground && is_north_area_bar(widget))
+    {
+        return;
+    }
+    // QStyleSheetStyle hands the close button over as its tab bar, so either may come.
+    if (PE_IndicatorTabClose == element && (is_area_tab_button(widget) || is_area_tab_bar(widget)))
+    {
+        QWidget const * bar = is_area_tab_bar(widget) ? widget : widget->parentWidget();
+        bool const selected = option->state & State_Selected;
+        BarInk ink(bar->palette(), selected);
+        if (!selected)
+        {
+            // In the ink of the title beside it, which reads at the floor of text.
+            ink.glyph = ink.text;
+        }
+        bool const enabled = option->state & State_Enabled;
+        // CloseButton says hover with State_Raised.
+        bool const hovered = option->state & State_Raised;
+        draw_button(painter, option->rect, SLOT_CLOSE, false, ink, enabled && hovered, enabled && (option->state & State_Sunken));
+        return;
+    }
     QProxyStyle::drawPrimitive(element, option, painter, widget);
+}
+
+void RChromeStyle::drawControl(ControlElement element, QStyleOption const * option, QPainter * painter, QWidget const * widget) const
+{
+    auto const * tab = qstyleoption_cast<QStyleOptionTab const *>(option);
+    bool const ours = CE_TabBarTab == element || CE_TabBarTabShape == element || CE_TabBarTabLabel == element;
+    if (!ours || tab == nullptr || !is_north(tab) || !is_area_tab_bar(widget))
+    {
+        QProxyStyle::drawControl(element, option, painter, widget);
+        return;
+    }
+    if (CE_TabBarTab == element)
+    {
+        drawControl(CE_TabBarTabShape, option, painter, widget);
+        drawControl(CE_TabBarTabLabel, option, painter, widget);
+        return;
+    }
+    bool const selected = tab->state & State_Selected;
+    // The area disables the tab of a window it hides, such as one detached to its own window.
+    bool const enabled = tab->state & State_Enabled;
+    BarInk const ink(widget->palette(), selected);
+    QRect const rect = tab->rect;
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, false);
+    if (CE_TabBarTabShape == element)
+    {
+        if (selected)
+        {
+            painter->fillRect(rect, ink.ground);
+        }
+        else if (enabled && (tab->state & State_MouseOver))
+        {
+            painter->fillRect(rect, blend(ink.ground, ink.hover, 0.5));
+        }
+        painter->fillRect(visualRect(tab->direction, rect, QRect(rect.right(), rect.top(), 1, rect.height() - 1)), ink.rule);
+        if (selected)
+        {
+            painter->fillRect(QRect(rect.left(), rect.bottom() + 1 - ChromeMetrics::ACCENT_WIDTH, rect.width(), ChromeMetrics::ACCENT_WIDTH), ink.accent);
+        }
+    }
+    else
+    {
+        QFont const font = tab_font(widget, selected);
+        painter->setFont(font);
+        painter->setPen(enabled ? ink.text : blend(ink.text, ink.ground, 0.5));
+        QRect const label = subElementRect(SE_TabBarTabText, option, widget);
+        painter->drawText(label, visualAlignment(tab->direction, Qt::AlignVCenter | Qt::AlignLeft), QFontMetrics(font).elidedText(tab->text, Qt::ElideRight, label.width()));
+    }
+    painter->restore();
+}
+
+QSize RChromeStyle::sizeFromContents(ContentsType type, QStyleOption const * option, QSize const & size, QWidget const * widget) const
+{
+    auto const * tab = qstyleoption_cast<QStyleOptionTab const *>(option);
+    if (CT_TabBarTab != type || tab == nullptr || !is_north(tab) || !is_area_tab_bar(widget))
+    {
+        return QProxyStyle::sizeFromContents(type, option, size, widget);
+    }
+    // Measured in the weight of a current tab, so a tab keeps its width when it becomes current.
+    int const text = QFontMetrics(tab_font(widget, true)).horizontalAdvance(tab->text);
+    int const width = 2 * ChromeMetrics::BAR_MARGIN + 2 + text + ChromeMetrics::BUTTON_GAP + tab_button_room(tab);
+    return QSize(std::clamp(width, ChromeMetrics::TAB_MIN_WIDTH, ChromeMetrics::TAB_MAX_WIDTH), ChromeMetrics::BAR_HEIGHT);
+}
+
+QRect RChromeStyle::subElementRect(SubElement element, QStyleOption const * option, QWidget const * widget) const
+{
+    auto const * tab = qstyleoption_cast<QStyleOptionTab const *>(option);
+    if (tab == nullptr || !is_north(tab) || !is_area_tab_bar(widget))
+    {
+        return QProxyStyle::subElementRect(element, option, widget);
+    }
+    QRect const rect = tab->rect;
+    switch (element)
+    {
+    case SE_TabBarTabRightButton:
+    {
+        int const side = ChromeMetrics::BUTTON_SIDE;
+        return visualRect(tab->direction, rect, QRect(rect.right() - ChromeMetrics::BAR_MARGIN - side + 1, rect.top() + (rect.height() - side) / 2, side, side));
+    }
+    case SE_TabBarTabLeftButton:
+        return QRect();
+    case SE_TabBarTabText:
+    {
+        int const left = rect.left() + ChromeMetrics::BAR_MARGIN + 2;
+        int const right = rect.right() - ChromeMetrics::BAR_MARGIN - tab_button_room(tab);
+        return visualRect(tab->direction, rect, QRect(left, rect.top(), std::max(0, right - left), rect.height()));
+    }
+    default:
+        return QProxyStyle::subElementRect(element, option, widget);
+    }
 }
 
 bool RChromeStyle::hasDetacher(QWidget const * subwin)
@@ -383,6 +582,84 @@ RChromeFilter::RChromeFilter(QMdiArea * area, RChromeStyle * style)
     , m_style(style)
 {
     area->viewport()->installEventFilter(this);
+    // The tab bar of the tabbed view is a child of the area, not of its viewport.
+    area->installEventFilter(this);
+}
+
+void RChromeFilter::dress(QTabBar * bar)
+{
+    if (bar->property(DRESSED_PROPERTY).toBool())
+    {
+        return;
+    }
+    bar->setProperty(DRESSED_PROPERTY, true);
+    bar->setStyle(m_style);
+    bar->setAttribute(Qt::WA_Hover, true);
+    bar->setDrawBase(false);
+    bar->setExpanding(false);
+    // The style elides the title in the chrome type; QTabBar would elide it ahead in the font of the bar.
+    bar->setElideMode(Qt::ElideNone);
+    bar->setUsesScrollButtons(true);
+    bar->installEventFilter(this);
+    // The area makes a new bar for each tabbed view, and from the second on adds the tabs to it before it is
+    // polished, so their close buttons sit where the platform puts them, the left on macOS. QTabBar finds the
+    // button of a tab on the side the style names, so move them over.
+    for (int index = 0; index < bar->count(); ++index)
+    {
+        QWidget * button = bar->tabButton(index, QTabBar::LeftSide);
+        if (button != nullptr && button->inherits("CloseButton") && bar->tabButton(index, QTabBar::RightSide) == nullptr)
+        {
+            bar->setTabButton(index, QTabBar::LeftSide, nullptr);
+            bar->setTabButton(index, QTabBar::RightSide, button);
+        }
+    }
+    bool dressed = false;
+    for (auto * button : bar->findChildren<QAbstractButton *>(Qt::FindDirectChildrenOnly))
+    {
+        dressed = dressTabButton(button) || dressed;
+    }
+    if (dressed)
+    {
+        relayout(bar);
+    }
+}
+
+bool RChromeFilter::dressTabButton(QAbstractButton * button)
+{
+    // The close buttons draw through the style of their own; the scroll arrows stay native.
+    if (qobject_cast<QToolButton *>(button) != nullptr || button->property(DRESSED_PROPERTY).toBool())
+    {
+        return false;
+    }
+    button->setProperty(DRESSED_PROPERTY, true);
+    button->setStyle(m_style);
+    // The bar sizes a button as it adds it, and places it by the style.
+    button->resize(button->sizeHint());
+    return true;
+}
+
+bool RChromeFilter::onTabBar(QTabBar * bar, QEvent * event)
+{
+    if (QEvent::ChildPolished == event->type())
+    {
+        // A tab added later shows its close button, which polishes it.
+        auto * button = qobject_cast<QAbstractButton *>(static_cast<QChildEvent *>(event)->child());
+        if (button != nullptr && dressTabButton(button))
+        {
+            relayout(bar);
+        }
+        return false;
+    }
+    if (QEvent::Paint == event->type() && is_north(bar->shape()))
+    {
+        // Under the tabs, before QTabBar paints them: the ground of the whole bar and its rule.
+        BarInk const ink(bar->palette(), false);
+        QPainter painter(bar);
+        QRect const rect = bar->rect();
+        painter.fillRect(rect, ink.ground);
+        painter.fillRect(QRect(rect.left(), rect.bottom(), rect.width(), 1), ink.rule);
+    }
+    return false;
 }
 
 void RChromeFilter::dress(QMdiSubWindow * subwin)
@@ -481,7 +758,18 @@ bool RChromeFilter::eventFilter(QObject * watched, QEvent * event)
         {
             dress(subwin);
         }
-        return false;
+        else if (auto * bar = qobject_cast<QTabBar *>(child); bar != nullptr && is_area_tab_bar(bar))
+        {
+            dress(bar);
+        }
+        if (qobject_cast<QTabBar *>(watched) == nullptr)
+        {
+            return false;
+        }
+    }
+    if (auto * bar = qobject_cast<QTabBar *>(watched))
+    {
+        return onTabBar(bar, event);
     }
     if (auto * subwin = qobject_cast<QMdiSubWindow *>(watched))
     {

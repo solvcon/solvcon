@@ -2,16 +2,18 @@
 # BSD 3-Clause License, see COPYING
 
 
-"""The chrome of the sub-windows and of the dock panels: one bar drawn
-from the palette, its buttons, and the note of a panel."""
+"""The chrome of the sub-windows, of the dock panels, and of the tabbed
+view: one bar drawn from the palette, its buttons, and the note of a
+panel."""
 
 import os
 import unittest
 
 try:
-    from PySide6.QtCore import QEvent, QPointF
-    from PySide6.QtGui import QHoverEvent
-    from PySide6.QtWidgets import QApplication, QDockWidget, QWidget
+    from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
+    from PySide6.QtGui import QAction, QContextMenuEvent, QHoverEvent
+    from PySide6.QtWidgets import (QApplication, QDockWidget, QTabBar,
+                                   QWidget)
     from solvcon import pilot
     from solvcon.pilot import _pilot_core, _style, panel
     from solvcon.pilot.base import _gui
@@ -194,5 +196,135 @@ class ChromeTC(unittest.TestCase):
         _settle()
         self.assertIs(self.app.column, config._stack.currentWidget())
         self.assertEqual("Shock tube", note.full_text)
+
+
+@unittest.skipIf(pilot is None or not pilot.enable, "pilot is disabled")
+class TabbedChromeTC(unittest.TestCase):
+
+    def setUp(self):
+        self.mgr = _gui.controller.build()
+        self.mgr.show()
+        # Earlier tests may leave the main window narrower than the tabs.
+        self.saved_size = self.mgr.mainWindow.size()
+        self.mgr.mainWindow.resize(1400, 900)
+        self.area = self.mgr.mdiArea
+        self.area.closeAllSubWindows()
+        for name in ("obsrefl", "shocktube"):
+            _gui.controller.apps[name].open()
+        self.tabbed = next(
+            a for a in self.mgr.mainWindow.findChildren(QAction)
+            if "window.layout.tabbed" == a.objectName())
+        self.metrics = _style.chrome_metrics()
+        self._set_tabbed(True)
+
+    def tearDown(self):
+        self._set_tabbed(False)
+        self.area.closeAllSubWindows()
+        self.mgr.mainWindow.resize(self.saved_size)
+        _settle()
+
+    def _set_tabbed(self, on):
+        self.tabbed.setChecked(on)
+        _settle()
+
+    def _bar(self):
+        return next(b for b in self.area.findChildren(QTabBar)
+                    if b.isVisible())
+
+    def _assert_closes_on_the_right(self, bar):
+        side, margin = self.metrics['button_side'], self.metrics['bar_margin']
+        for index in range(bar.count()):
+            self.assertIsNone(bar.tabButton(index, QTabBar.LeftSide))
+            button = bar.tabButton(index, QTabBar.RightSide)
+            rect = bar.tabRect(index)
+            self.assertEqual(side, button.width())
+            self.assertEqual(rect.right() - margin, button.geometry().right())
+            self.assertEqual(rect.center().y(), button.geometry().center().y())
+
+    def test_the_tab_bar_takes_the_height_of_the_bar(self):
+        bar = self._bar()
+        self.assertEqual(self.metrics['bar_height'], bar.height())
+        self.assertFalse(bar.expanding())
+
+    def test_a_tab_takes_its_close_button_on_the_right(self):
+        self._assert_closes_on_the_right(self._bar())
+
+    def test_a_tab_sizes_to_its_title_within_the_range(self):
+        bar = self._bar()
+        widths = [bar.tabRect(i).width() for i in range(bar.count())]
+        for width in widths:
+            self.assertLessEqual(self.metrics['tab_min_width'], width)
+            self.assertLessEqual(width, self.metrics['tab_max_width'])
+        # The titles differ in length, so do the tabs: none stretches.
+        self.assertNotEqual(widths[0], widths[1])
+        self.assertLess(sum(widths), bar.width())
+        # The style elides the title as it draws it, in the chrome type;
+        # the bar would elide it ahead in its own, larger font.
+        self.assertEqual(Qt.ElideNone, bar.elideMode())
+        self.assertEqual("Shock tube: Sod", bar.tabText(1))
+
+    def test_a_right_click_on_a_tab_offers_its_window_to_detach(self):
+        # The bar of a sub-window and its detach button are hidden while
+        # the area shows tabs; the menu of the tab, which the area opens,
+        # carries Detach first.
+        bar = self._bar()
+        seen, owners = [], []
+        for sub in self.area.subWindowList():
+            menu = sub.systemMenu()
+
+            def read_and_close(menu=menu, sub=sub):
+                seen.append([a.text() for a in menu.actions()
+                             if a.isVisible()])
+                owners.append(sub)
+                # The area runs the menu in a loop of its own.
+                QTimer.singleShot(0, menu.close)
+
+            menu.aboutToShow.connect(read_and_close)
+
+        def close_any_popup():
+            popup = QApplication.activePopupWidget()
+            if popup is not None:
+                popup.close()
+
+        # Any other menu would run its loop with nothing to end it.
+        guard = QTimer(bar)
+        guard.timeout.connect(close_any_popup)
+        guard.start(500)
+        point = bar.tabRect(0).center()
+        QApplication.sendEvent(bar, QContextMenuEvent(
+            QContextMenuEvent.Mouse, point, bar.mapToGlobal(point)))
+        guard.stop()
+        self.assertEqual(1, len(seen))
+        self.assertIs(self.area.subWindowList()[0], owners[0])
+        self.assertEqual("Detach to Own Window", seen[0][0])
+        self.assertNotIn("&Move", seen[0])
+
+    def test_a_tab_added_later_takes_the_chrome_close_button(self):
+        sub = self.mgr.addSubWindow(QWidget())
+        sub.setWindowTitle("Plain")
+        sub.show()
+        _settle()
+        bar = self._bar()
+        self.assertEqual(3, bar.count())
+        self._assert_closes_on_the_right(bar)
+        self.assertTrue(
+            bar.tabButton(2, QTabBar.RightSide).property("solvconChrome"))
+        sub.close()
+
+    def test_the_tab_bar_comes_back_dressed_and_its_close_buttons_work(self):
+        # The area makes a new bar each time the view turns tabbed, and from
+        # the second time adds the tabs, with their close buttons on the
+        # side of the platform, before the bar is dressed. The bar finds
+        # the button of a tab on the side the style names, so a button left
+        # on the other side would close nothing.
+        self._set_tabbed(False)
+        self._set_tabbed(True)
+        bar = self._bar()
+        self._assert_closes_on_the_right(bar)
+        title = bar.tabText(0)
+        bar.tabButton(0, QTabBar.RightSide).click()
+        _settle()
+        self.assertNotIn(title, [s.windowTitle()
+                                 for s in self.area.subWindowList()])
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:
