@@ -32,6 +32,8 @@ void wrap_chrome(pybind11::module & mod)
             out["button_gap"] = ChromeMetrics::BUTTON_GAP;
             out["bar_margin"] = ChromeMetrics::BAR_MARGIN;
             out["accent_width"] = ChromeMetrics::ACCENT_WIDTH;
+            out["tab_min_width"] = ChromeMetrics::TAB_MIN_WIDTH;
+            out["tab_max_width"] = ChromeMetrics::TAB_MAX_WIDTH;
             out["ground_active_mix"] = ChromeMetrics::GROUND_ACTIVE_MIX;
             out["ground_inactive_mix"] = ChromeMetrics::GROUND_INACTIVE_MIX;
             out["rule_mix"] = ChromeMetrics::RULE_MIX;

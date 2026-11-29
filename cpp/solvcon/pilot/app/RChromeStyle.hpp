@@ -8,9 +8,12 @@
 #include <QObject>
 #include <QProxyStyle>
 #include <QRect>
+#include <QSize>
 
+class QAbstractButton;
 class QMdiArea;
 class QMdiSubWindow;
+class QTabBar;
 
 namespace solvcon
 {
@@ -34,6 +37,9 @@ struct ChromeMetrics
     static constexpr int BAR_MARGIN = 6;
     /// The accent line under an active bar.
     static constexpr int ACCENT_WIDTH = 2;
+    /// The range of the width of a tab in the tabbed view of an area.
+    static constexpr int TAB_MIN_WIDTH = 96;
+    static constexpr int TAB_MAX_WIDTH = 320;
     static constexpr double GROUND_ACTIVE_MIX = 0.07;
     static constexpr double GROUND_INACTIVE_MIX = 0.04;
     static constexpr double RULE_MIX = 0.16;
@@ -64,6 +70,12 @@ bool chrome_enabled();
  * detach (when the sub-window has a child named "subWindowDetacher"),
  * maximize or restore, and close. The detach button is drawn here and its
  * click is delivered by RChromeFilter.
+ *
+ * The tab bar of an area in tabbed view wears the same bar: 24 pixels of
+ * the inactive ground, each tab a title on the left and the close button on
+ * the right, the current tab on the active ground with the accent line under
+ * it. Tabs size to their titles within a range and never stretch. Only a bar
+ * along the top is drawn so; the area puts its tabs nowhere else here.
  */
 class RChromeStyle
     : public QProxyStyle
@@ -79,6 +91,9 @@ public:
     SubControl hitTestComplexControl(ComplexControl control, QStyleOptionComplex const * option, QPoint const & pos, QWidget const * widget) const override;
     void drawComplexControl(ComplexControl control, QStyleOptionComplex const * option, QPainter * painter, QWidget const * widget) const override;
     void drawPrimitive(PrimitiveElement element, QStyleOption const * option, QPainter * painter, QWidget const * widget) const override;
+    void drawControl(ControlElement element, QStyleOption const * option, QPainter * painter, QWidget const * widget) const override;
+    QSize sizeFromContents(ContentsType type, QStyleOption const * option, QSize const & size, QWidget const * widget) const override;
+    QRect subElementRect(SubElement element, QStyleOption const * option, QWidget const * widget) const override;
 
     /// The rectangle of the detach button in the bar of @p subwin, or an empty one when it has no detacher or no bar.
     static QRect detachRect(QMdiSubWindow const * subwin);
@@ -91,9 +106,10 @@ public:
 }; /* end class RChromeStyle */
 
 /**
- * Dress every sub-window of an area in RChromeStyle as it is polished, and
- * deliver a click on the detach button of a sub-window to its detacher, by
- * invoking the slot "toggle" of the child named "subWindowDetacher".
+ * Dress every sub-window of an area, and the tab bar of its tabbed view, in
+ * RChromeStyle as they are polished, and deliver a click on the detach button
+ * of a sub-window to its detacher, by invoking the slot "toggle" of the child
+ * named "subWindowDetacher".
  */
 class RChromeFilter
     : public QObject
@@ -110,7 +126,11 @@ protected:
 private:
 
     void dress(QMdiSubWindow * subwin);
+    void dress(QTabBar * bar);
+    /// Give @p button the style, and return whether it was not dressed before.
+    bool dressTabButton(QAbstractButton * button);
     bool onSubWindow(QMdiSubWindow * subwin, QEvent * event);
+    bool onTabBar(QTabBar * bar, QEvent * event);
 
     RChromeStyle * m_style;
 
