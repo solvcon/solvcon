@@ -45,4 +45,18 @@ class ClockTC(unittest.TestCase):
         self.assertEqual("t = 12.50 / 25", panel.clock(12.5, 25.0))
         self.assertEqual("t =  0.00 / 25", panel.clock(0.0, 25.0))
 
+
+class PendingRowTC(unittest.TestCase):
+
+    def test_a_row_before_the_first_step_holds_only_the_exact_value(self):
+        # Empty, not a dash: a dash right-aligned before the exact value
+        # would read as its minus sign.
+        exact = panel.Cell("0.3031")
+        row = panel.pending_row("p*", exact)
+        self.assertEqual("p*", row.label)
+        self.assertIs(exact, row.exact)
+        for cell in (row.computed, row.error):
+            self.assertEqual(("", 'muted'), cell[:2])
+            self.assertIn("run a step", cell.tip)
+
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

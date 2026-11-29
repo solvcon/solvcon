@@ -78,7 +78,7 @@ class ObsreflApp(base.PilotFeature):
         self._close_filter = base.SubWindowCloseFilter(self._on_closed,
                                                        self.subwindow)
         self.subwindow.installEventFilter(self._close_filter)
-        self.subwindow.showMaximized()
+        base.show_maximized(self.subwindow, self._mgr.mdiArea)
         self.app_config.add(self.subwindow, self.column)
         self.window.setFocus()
         # The mesh went in before the view had its size, so it is framed

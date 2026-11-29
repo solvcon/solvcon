@@ -72,7 +72,7 @@ class ReflectionControllerTC(unittest.TestCase):
         self.assertFalse(ctl._timer.isActive())
         self.assertIn("10 x 4", self.strip.problem())
         self.assertTrue(self.figure.caption.text().startswith(
-            "density, step 0:"))
+            "density, step 0, t = "))
         self.assertTrue(self.column.card.row_text('CFL'))
 
     def test_a_probed_point_reads_out_at_once_and_on_each_frame(self):
@@ -107,7 +107,7 @@ class ReflectionControllerTC(unittest.TestCase):
         ctl._tick()
         self.assertEqual(6, ctl.session.step)
         self.assertTrue(self.figure.caption.text().startswith(
-            "density, step 6:"))
+            "density, step 6, t = "))
         ctl.run_or_pause()
         self.assertEqual('paused', ctl.state)
         self.assertFalse(ctl._timer.isActive())

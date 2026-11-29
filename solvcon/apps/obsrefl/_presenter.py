@@ -32,7 +32,7 @@ __all__ = [
 ]
 
 #: The rows of the fits table, in the order the card shows them.
-FIT_LABELS = ('shock angle', 'wall x')
+FIT_LABELS = ('incident shock angle', 'wall x')
 
 
 def _no_cells(zone):
@@ -43,12 +43,17 @@ def _no_cells(zone):
             panel.Cell("-", 'muted'))
 
 
-def _zone_rows(infos):
+def _zone_rows(session, infos):
     """Return a :class:`~solvcon.pilot.panel.ResultRow` per zone of
-    ``infos``."""
+    ``infos``, with nothing to compare at step 0."""
     rows = []
     for info in infos:
         exact = panel.Cell(panel.format_number(info.analytic))
+        if 0 == session.step:
+            # The zones still hold the free stream everywhere, so an error
+            # would only measure how far the flow has to go.
+            rows.append(panel.pending_row(f"zone {info.zone}", exact))
+            continue
         if 0 == info.count:
             computed, error = _no_cells(info.zone)
         else:
@@ -65,7 +70,8 @@ def _zone_rows(infos):
 
 
 def _fit_rows(session):
-    """Return the rows of the fitted shock angle and its wall abscissa.
+    """Return the rows of the fitted incident-shock angle and where the
+    incident shock meets the wall.
 
     Both come off the one line fitted through the density crossings, so
     a line that has not formed leaves both without a value.
@@ -91,6 +97,9 @@ def _fit_rows(session):
             exact = panel.Cell("none", 'muted',
                                "the domain is too short to hold the "
                                "reflection")
+        if 0 == session.step:
+            rows.append(panel.pending_row(label, exact))
+            continue
         if not (formed and math.isfinite(value)):
             rows.append(panel.ResultRow(label, unformed, exact,
                                         panel.Cell("-", 'muted')))
@@ -105,14 +114,19 @@ def _fit_rows(session):
 
 
 def _run_rows(session):
-    """Return the ``(label, text)`` rows of the run figures: the mass drift
-    since the first record, signed, and the CFL range of the last one."""
+    """Return the ``(label, text)`` rows of the run figures: the mass change
+    since the first record, signed, and the CFL range of the last one.
+
+    The domain takes gas in through its inlets and lets it out through its
+    outlet, so its mass changes as the denser zones fill; the figure says
+    how far the run is from steady, not how well it conserves.
+    """
     records = session.history.records
     if not records:
-        return (('mass drift', "-"), ('CFL', "-"))
+        return (('mass change', "-"), ('CFL', "-"))
     first, last = records[0], records[-1]
-    drift = (last.mass - first.mass) / first.mass
-    return (('mass drift', panel.format_signed(drift)),
+    change = (last.mass - first.mass) / first.mass
+    return (('mass change', panel.format_signed(change)),
             ('CFL', f"{last.cfl_min:.2f} to {last.cfl_max:.2f}"))
 
 
@@ -122,10 +136,11 @@ def results(session, name):
 
     A zone error is toned by :func:`~solvcon.pilot.panel.tone_of`; a zone
     the margin leaves empty reads "no cells", and a fit through fewer than
-    two crossings "not formed", both muted.  A field without an exact
-    value has no zone rows, and the fits, which always read the density,
-    stay.  The note says, in the bad tone, when the reflected shock
-    reaches the top inlet.
+    two crossings "not formed", both muted.  Before the first step every
+    row holds the exact value against empty cells, and the note says to
+    run a step.  A field without an exact value has no zone rows, and the
+    fits, which always read the density, stay.  The note says, in the bad
+    tone, when the reflected shock reaches the top inlet.
 
     :param session: The :class:`~._session.ReflectionSession` to read.
     :param name: The field the zone rows compare.
@@ -136,21 +151,7 @@ def results(session, name):
     analysis = session.analysis
     label = _viewmodel.FIELD_LABELS[name]
     infos = session.zone_info(name)
-    zones = _zone_rows(infos)
-    note = None
-    if not infos:
-        note = (f"The {label} has no exact value to compare.", 'muted')
-    elif not analysis.has_reflection:
-        note = ("The domain is too short to hold the reflection: there is "
-                "no zone 3 and no wall x.", 'muted')
-    elif session.shock.reflected_shock_hits_top():
-        note = ("The reflected shock reaches the top inlet, so the "
-                "three-zone analytic solution does not apply.", 'bad')
-    else:
-        empty = [str(info.zone) for info in infos if 0 == info.count]
-        if empty:
-            note = (f"The margin leaves zone {', '.join(empty)} without "
-                    f"cells; a finer mesh fills it.", 'muted')
+    zones = _zone_rows(session, infos)
     caption = (f"A zone mean leaves out the cells within "
                f"{analysis.margin:.0%} of the domain height of a shock, and "
                f"its error is relative to the exact zone value.  The fits "
@@ -159,7 +160,30 @@ def results(session, name):
     return _viewmodel.Results(field=label, zones=zones,
                               fits=_fit_rows(session),
                               rows=_run_rows(session), caption=caption,
-                              note=note)
+                              note=_note(session, infos))
+
+
+def _note(session, infos):
+    """Return the note of the card, or None.
+
+    What the geometry of the problem rules out comes first, for any
+    field; then the first step the card waits for; then the zones the
+    margin leaves empty.  A field without an exact value says so in its
+    empty zones table, not again here.
+    """
+    if not session.analysis.has_reflection:
+        return ("The domain is too short to hold the reflection: there is "
+                "no zone 3 and no wall x.", 'muted')
+    if session.shock.reflected_shock_hits_top():
+        return ("The reflected shock reaches the top inlet, so the "
+                "three-zone analytic solution does not apply.", 'bad')
+    if 0 == session.step:
+        return panel.PENDING_NOTE
+    empty = [str(info.zone) for info in infos if 0 == info.count]
+    if empty:
+        return (f"The margin leaves zone {', '.join(empty)} without "
+                f"cells; a finer mesh fills it.", 'muted')
+    return None
 
 
 def field_frame(session, display):
@@ -183,8 +207,8 @@ def field_frame(session, display):
     cells = None
     if display.mark_cells:
         cells = np.nonzero(analysis.profile_cells(height))[0].astype('int64')
-    caption = (f"{label}, step {session.step}: "
-               f"{panel.format_number(vmin)} to "
+    caption = (f"{label}, step {session.step}, t = {session.time:.4g}, "
+               f"range {panel.format_number(vmin)} to "
                f"{panel.format_number(vmax)}")
     return _viewmodel.FieldFrame(
         name=name, label=label, values=values, lo=lo, hi=hi,
@@ -290,7 +314,7 @@ def strip_state(session, state, failure='', dirty=False, can_reset=True):
     dt = float(session.shock.svr.time_increment)
     return panel.StripState(
         state=state, step=session.step, max_steps=session.max_steps,
-        time=session.step * dt, t_end=session.max_steps * dt,
+        time=session.time, t_end=session.max_steps * dt,
         failure=failure, dirty=dirty, can_reset=can_reset)
 
 

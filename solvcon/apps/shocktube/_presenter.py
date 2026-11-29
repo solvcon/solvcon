@@ -20,7 +20,7 @@ from . import _setup
 from . import _viewmodel
 
 __all__ = [
-    'MARCH_LABEL',
+    'RUN_LABEL',
     'ShockTubePresenter',
     'display_summary',
     'numerics_summary',
@@ -31,8 +31,8 @@ __all__ = [
     'xt_frame',
 ]
 
-#: What the legend and the x-t diagram call the run.
-MARCH_LABEL = "CESE"
+#: What the legend, the x-t diagram, and the readout call the run.
+RUN_LABEL = "computed"
 #: The points the exact solution is drawn through.
 EXACT_POINTS = 801
 
@@ -44,6 +44,9 @@ def _star_rows(session):
     rows = []
     for zone in session.star_zones():
         exact = panel.Cell(panel.format_number(zone.exact))
+        if 0 == session.step:
+            rows.append(panel.pending_row(zone.label, exact))
+            continue
         if 0 == zone.count:
             computed = panel.Cell(
                 "no cells", 'muted',
@@ -69,6 +72,9 @@ def _front_rows(session):
     for fit in session.front_fits():
         exact = panel.Cell(panel.format_number(fit.exact), '',
                            "where the exact front stands")
+        if 0 == session.step:
+            rows.append(panel.pending_row(fit.label, exact))
+            continue
         if not fit.formed:
             computed = panel.Cell(
                 "not formed", 'muted',
@@ -95,12 +101,18 @@ def _front_rows(session):
 def _run_rows(session):
     """Return the ``(label, text)`` rows of the run figures: the mass drift
     since step 0, signed, the L1 error of the density against the exact
-    cell means, and the largest CFL number of the last chunk."""
+    cell means, and the largest CFL number of the last chunk; each a dash
+    before the first step."""
+    if 0 == session.step:
+        # The L1 error would only measure the projection of the initial
+        # jump onto the cell straddling x0.  A run figure has no exact
+        # value beside it, so its dash cannot be misread as a sign.
+        return (('mass drift', "-"), ('L1 density', "-"), ('CFL', "-"))
     last = session.records[-1]
     l1 = session.l1_error('density')
     return (('mass drift', panel.format_signed(session.mass_drift())),
             ('L1 density', panel.format_error(l1).lstrip("+")),
-            ('CFL', f"{last.cfl:.2f}" if session.step else "-"))
+            ('CFL', f"{last.cfl:.2f}"))
 
 
 def _escaped(session):
@@ -119,8 +131,9 @@ def results(session):
     ``session``.
 
     An error is toned by :func:`~solvcon.pilot.panel.tone_of`.  The note
-    says when the gases part into vacuum, and, in the bad tone, when a
-    wave has run out of the tube.
+    says when the gases part into vacuum, in the bad tone when a wave has
+    run out of the tube, and else before the first step that the card
+    waits for one.
 
     :param session: The :class:`~._session.ShockTubeSession` to read.
     """
@@ -134,6 +147,8 @@ def results(session):
     elif _escaped(session):
         note = ("A wave has run out of the tube, so the exact solution no "
                 "longer applies.", 'bad')
+    elif 0 == session.step:
+        note = panel.PENDING_NOTE
     margin = session.analysis.MARGIN
     caption = (f"A star value is the mean of the cells between the outer "
                f"waves, leaving out {margin} cells either side of a front, "
@@ -171,7 +186,7 @@ def profile_frame(session, display, problem="Sod"):
         reference=analysis.means(time),
         fronts=tuple(session.exact.positions(time)),
         x0=session.exact.x0,
-        legend=(('line', line), ('marker', MARCH_LABEL)), caption=caption)
+        legend=(('line', line), ('marker', RUN_LABEL)), caption=caption)
 
 
 def xt_frame(session):
@@ -190,7 +205,7 @@ def xt_frame(session):
         waves=tuple((wave.kind, wave.speeds) for wave in exact.waves
                     if 'vacuum' != wave.kind),
         x0=exact.x0, t_end=session.t_end,
-        label=f"density, {MARCH_LABEL}")
+        label=f"density, {RUN_LABEL}")
 
 
 def strip_state(session, state, failure='', dirty=False, can_reset=True):

@@ -46,7 +46,7 @@ class FigureTC(unittest.TestCase):
 
     def test_the_legend_names_its_curves(self):
         legend = self.figure.legend
-        legend.set_entries([('line', "exact"), ('marker', "CESE")])
+        legend.set_entries([('line', "exact"), ('marker', "computed")])
         self.assertGreater(legend.sizeHint().width(), 0)
         self.assertFalse(legend.grab().isNull())
 
@@ -83,5 +83,20 @@ class FigureTC(unittest.TestCase):
                        [np.where(x < 0, 1.0, 0.125)])
         self.assertEqual(("0.125", "1"), xt._ends())
         self.assertFalse(xt.grab().isNull())
+
+    def test_a_narrow_xt_head_leaves_out_the_colorbar(self):
+        # The colorbar would print over the label rather than beside it.
+        xt = self.figure.xt
+        x = np.linspace(-1.0, 1.0, 11, dtype='float64')
+        xt.set_history((-1.0, 1.0), x, [0.0],
+                       [np.where(x < 0, 1.0, 0.125).astype('float64')])
+        xt.label = "density, computed"
+        xt.resize(900, 200)
+        self.assertTrue(xt.colorbar_fits())
+        self.assertEqual("density, computed", xt.head_label())
+        xt.resize(320, 200)
+        self.assertFalse(xt.colorbar_fits())
+        # The range moves into the label, so the colors keep their key.
+        self.assertEqual("density, computed, 0.125 to 1", xt.head_label())
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

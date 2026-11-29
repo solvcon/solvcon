@@ -29,6 +29,14 @@ __all__ = [
 ]
 
 
+def _title_font(widget):
+    """Return the font of the title in the head of a plot."""
+    bold = QFont(widget.font())
+    bold.setPixelSize(12)
+    bold.setWeight(QFont.DemiBold)
+    return bold
+
+
 class Legend(QWidget):
     """The key of the curves in the panels: each name after a swatch drawn
     as the panels draw its curve, a line for the analytic solution and a
@@ -245,13 +253,13 @@ class ProfilePlot(QWidget):
             return []
         xs, values = self.points
         it = int(np.argmin(np.abs(xs - x)))
-        lines = [f"x = {xs[it]:.4g}", f"march {values[name][it]:.5g}"]
+        lines = [f"x = {xs[it]:.4g}", f"computed {values[name][it]:.5g}"]
         if self.exact is not None:
             exact = np.interp(xs[it], self.exact[0], self.exact[1][name])
             lines.append(f"exact {exact:.5g}")
         residual = self.residual(name)
         if residual is not None:
-            lines.append(f"march - mean {residual[it]:+.2e}")
+            lines.append(f"computed - exact cell mean {residual[it]:+.2e}")
         return lines
 
     def _hit(self, pos):
@@ -433,9 +441,7 @@ class ProfilePlot(QWidget):
         painter.fillRect(self.rect(), ground)
         small = self._small_font()
         band = self.BAND_ROW * self.band_rows()
-        bold = QFont(self.font())
-        bold.setPixelSize(12)
-        bold.setWeight(QFont.DemiBold)
+        bold = _title_font(self)
         lo, hi = self.xrange()
         layout = self._layout()
         for name, rect, strip, bottom in layout:
@@ -612,6 +618,8 @@ class XtDiagram(QWidget):
     TITLE = ProfilePlot.TITLE
     #: The width of the colorbar at the right of the head.
     BAR = 120
+    #: The title at the left of the head.
+    TITLE_TEXT = "x-t diagram"
     LEFT = ProfilePlot.LEFT
     BOTTOM = ProfilePlot.BOTTOM
     #: The dash pattern of each kind of wave, None for a solid line.
@@ -657,6 +665,30 @@ class XtDiagram(QWidget):
             self._ends()[1]) + 6
         return QRectF(rect.right() - width - self.BAR, 4, self.BAR,
                       self.TITLE - 9)
+
+    def _label_left(self):
+        """Return where the label after the title starts."""
+        return (self.plot_rect().left() + 10 + QFontMetrics(
+            _title_font(self)).horizontalAdvance(self.TITLE_TEXT))
+
+    def colorbar_fits(self):
+        """Return whether the colorbar and its low end stand clear of the
+        title and the label at the left of the head; a narrow diagram
+        leaves the colorbar out rather than print over the label."""
+        small = QFontMetrics(self._small_font())
+        label_right = (self._label_left()
+                       + small.horizontalAdvance(self.label))
+        low_left = (self.colorbar_rect().left() - 4
+                    - small.horizontalAdvance(self._ends()[0]))
+        return label_right + 8 <= low_left
+
+    def head_label(self):
+        """Return the label after the title: the range of the colors joins
+        it when the colorbar is left out, so the colors keep their key."""
+        if not self.rows.size or self.colorbar_fits():
+            return self.label
+        low, high = self._ends()
+        return f"{self.label}, {low} to {high}"
 
     def _ends(self):
         """Return the texts of the ends of the range of the colors."""
@@ -712,21 +744,18 @@ class XtDiagram(QWidget):
             return QPointF(rect.left() + (x - lo) / (hi - lo) * rect.width(),
                            rect.bottom() - t / self.t_end * rect.height())
 
-        bold = QFont(self.font())
-        bold.setPixelSize(12)
-        bold.setWeight(QFont.DemiBold)
+        bold = _title_font(self)
         painter.setFont(bold)
         painter.setPen(ink)
         painter.drawText(QRectF(rect.left(), 0, rect.width(), self.TITLE - 3),
-                         Qt.AlignLeft | Qt.AlignBottom, "x-t diagram")
+                         Qt.AlignLeft | Qt.AlignBottom, self.TITLE_TEXT)
         painter.setFont(self._small_font())
         painter.setPen(muted)
         head = painter.fontMetrics()
-        painter.drawText(QRectF(rect.left() + QFontMetrics(bold)
-                                .horizontalAdvance("x-t diagram") + 10, 0,
-                                rect.width(), self.TITLE - 3),
-                         Qt.AlignLeft | Qt.AlignBottom, self.label)
-        if self.rows.size:
+        painter.drawText(QRectF(self._label_left(), 0, rect.width(),
+                                self.TITLE - 3),
+                         Qt.AlignLeft | Qt.AlignBottom, self.head_label())
+        if self.rows.size and self.colorbar_fits():
             bar = self.colorbar_rect()
             low, high = self._ends()
             steps = np.linspace(0.0, 1.0, int(bar.width()),

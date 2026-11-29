@@ -59,18 +59,32 @@ class ResultsTC(unittest.TestCase):
         self.assertEqual('bad', res.zones[2].error.tone)
         self.assertIsNone(res.note)
 
-    def test_the_fits_read_not_formed_at_step_0(self):
+    def test_step_0_holds_the_exact_values_against_nothing(self):
+        # The zones hold the free stream everywhere at step 0, so an error
+        # would only measure how far the flow has to go.
         res = _presenter.results(_session(), 'density')
         self.assertEqual(_presenter.FIT_LABELS,
                          tuple(row.label for row in res.fits))
+        for row in res.zones + res.fits:
+            with self.subTest(row=row.label):
+                self.assertEqual(panel.pending_row(row.label, row.exact),
+                                 row)
+                self.assertNotEqual('muted', row.exact.tone)
+        self.assertEqual((('mass change', "-"), ('CFL', "-")), res.rows)
+        self.assertEqual(panel.PENDING_NOTE, res.note)
+
+    def test_a_fit_through_too_few_crossings_reads_not_formed(self):
+        sess = _session(chunks=1)
+        crossings = sess.fit_incident_angle().npoint
+        self.assertLess(crossings, 2)
+        res = _presenter.results(sess, 'density')
         for row in res.fits:
             with self.subTest(fit=row.label):
                 self.assertEqual(("not formed", 'muted'),
                                  row.computed[:2])
-                self.assertIn("0 density crossings", row.computed.tip)
+                self.assertIn(f"through {crossings} density",
+                              row.computed.tip)
                 self.assertEqual('muted', row.error.tone)
-                self.assertNotEqual('muted', row.exact.tone)
-        self.assertEqual((('mass drift', "-"), ('CFL', "-")), res.rows)
 
     def test_a_formed_fit_reads_against_the_exact_angle(self):
         sess = _session(chunks=40, nx=32, ny=8)
@@ -84,21 +98,29 @@ class ResultsTC(unittest.TestCase):
         self.assertEqual(panel.tone_of(fit.error), row.error.tone)
         self.assertIn(f"{fit.npoint} crossings", row.computed.tip)
 
-    def test_the_run_rows_read_the_mass_drift_and_the_cfl(self):
+    def test_the_run_rows_read_the_mass_change_and_the_cfl(self):
+        # The inlets feed the denser zones as they fill, so the mass grows;
+        # it is no conservation error.
         records = self.marched.history.records
-        drift = (records[-1].mass - records[0].mass) / records[0].mass
+        change = (records[-1].mass - records[0].mass) / records[0].mass
         rows = dict(_presenter.results(self.marched, 'density').rows)
-        self.assertEqual(panel.format_signed(drift), rows['mass drift'])
-        self.assertTrue(rows['mass drift'].startswith("+"))
+        self.assertEqual(panel.format_signed(change), rows['mass change'])
+        self.assertTrue(rows['mass change'].startswith("+"))
         low, high = records[-1].cfl_min, records[-1].cfl_max
         self.assertEqual(f"{low:.2f} to {high:.2f}", rows['CFL'])
 
     def test_a_field_without_an_exact_value_has_no_zones(self):
+        # The empty zones table says so; a note would say it twice.
         res = _presenter.results(self.marched, 'cfl')
         self.assertEqual('CFL number', res.field)
         self.assertEqual((), res.zones)
         self.assertEqual(2, len(res.fits))
-        self.assertEqual('muted', res.note[1])
+        self.assertIsNone(res.note)
+
+    def test_the_geometry_notes_hold_for_any_field(self):
+        # Too short a domain voids the fits, which every field shows.
+        sess = _session(chunks=1, mach=20.0, angle=0.5)
+        self.assertIn("too short", _presenter.results(sess, 'cfl').note[0])
 
     def test_an_exact_zero_leaves_the_error_undefined(self):
         # The free stream runs level, so zone 1 has no y velocity to be
@@ -121,7 +143,8 @@ class ResultsTC(unittest.TestCase):
         # The default domain holds a 10 deg reflection but not a 15 deg one.
         for angle, note in ((10.0, None), (15.0, 'bad')):
             with self.subTest(angle=angle):
-                res = _presenter.results(_session(angle=angle), 'density')
+                res = _presenter.results(_session(chunks=1, angle=angle),
+                                         'density')
                 self.assertEqual(note, res.note and res.note[1])
         self.assertIn("top inlet", res.note[0])
 

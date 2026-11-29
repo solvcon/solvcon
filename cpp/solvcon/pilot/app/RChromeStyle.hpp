@@ -80,7 +80,7 @@ public:
     void drawComplexControl(ComplexControl control, QStyleOptionComplex const * option, QPainter * painter, QWidget const * widget) const override;
     void drawPrimitive(PrimitiveElement element, QStyleOption const * option, QPainter * painter, QWidget const * widget) const override;
 
-    /// The rectangle of the detach button in the bar of @p subwin, or an empty one when it has no detacher.
+    /// The rectangle of the detach button in the bar of @p subwin, or an empty one when it has no detacher or no bar.
     static QRect detachRect(QMdiSubWindow const * subwin);
     /// The rectangle of the detach button in the bar of a sub-window @p width pixels wide.
     static QRect detachRect(int width);

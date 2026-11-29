@@ -18,7 +18,9 @@ from solvcon import testing
 try:
     from solvcon import pilot
     if pilot.enable:
-        from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import (QApplication, QDockWidget,
+                                       QHBoxLayout, QMainWindow, QWidget)
         from solvcon.pilot import panel
         from solvcon.apps.obsrefl import _column, _viewmodel, _window
 except ImportError:
@@ -82,5 +84,40 @@ class ReflectionWindowTC(unittest.TestCase):
                 self.assertTrue(group.is_open)
                 self.assertEqual(
                     0, self.column.verticalScrollBar().maximum())
+
+
+@testing.requires_live_window
+class ColumnDockTC(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        pilot.RManager.instance.setUp()
+
+    def setUp(self):
+        self.column = _column.ControlColumn()
+        self.dock = QDockWidget("App config")
+        self.dock.setWidget(self.column)
+        self.host = QMainWindow()
+        self.host.setCentralWidget(QWidget())
+        self.host.addDockWidget(Qt.LeftDockWidgetArea, self.dock)
+        self.host.resize(1280, 800)
+        self.host.show()
+        _settle()
+
+    def tearDown(self):
+        self.host.close()
+        self.host.deleteLater()
+        _settle()
+
+    def test_the_column_opens_at_its_width_and_widens_with_the_dock(self):
+        self.assertEqual(self.column.WIDTH, self.column.width())
+        before = [w.width() for w in (self.column.card,) + self.column.groups]
+        wider = self.dock.width() + 120
+        self.host.resizeDocks([self.dock], [wider], Qt.Horizontal)
+        _settle()
+        self.assertEqual(wider, self.dock.width())
+        self.assertEqual(
+            [width + 120 for width in before],
+            [w.width() for w in (self.column.card,) + self.column.groups])
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

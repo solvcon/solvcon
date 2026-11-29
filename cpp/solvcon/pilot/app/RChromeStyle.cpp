@@ -40,6 +40,7 @@ namespace
 char const * const DETACHER_NAME = "subWindowDetacher";
 char const * const HOVER_PROPERTY = "solvconChromeDetachHover";
 char const * const DRESSED_PROPERTY = "solvconChrome";
+char const * const PRESSED_PROPERTY = "solvconChromeDetachPressed";
 
 /// The slots of the buttons, counted from the right end of the bar.
 enum ButtonSlot : int
@@ -363,7 +364,9 @@ bool RChromeStyle::hasDetacher(QWidget const * subwin)
 
 QRect RChromeStyle::detachRect(QMdiSubWindow const * subwin)
 {
-    if (!hasDetacher(subwin))
+    // The tabbed view draws no bar, so the content starts where the button would be.
+    QMdiArea const * area = subwin != nullptr ? subwin->mdiArea() : nullptr;
+    if (!hasDetacher(subwin) || (area != nullptr && QMdiArea::TabbedView == area->viewMode()))
     {
         return QRect();
     }
@@ -405,6 +408,14 @@ void RChromeFilter::dress(QMdiSubWindow * subwin)
 bool RChromeFilter::onSubWindow(QMdiSubWindow * subwin, QEvent * event)
 {
     QEvent::Type const type = event->type();
+    // A sub-window hides as its widget moves out under the cursor, so it never hears the leave that would clear
+    // the hover of the detach button.
+    if (QEvent::Hide == type)
+    {
+        subwin->setProperty(HOVER_PROPERTY, false);
+        subwin->setProperty(PRESSED_PROPERTY, false);
+        return false;
+    }
     if (QEvent::HoverMove == type || QEvent::HoverLeave == type)
     {
         bool hovered = false;
@@ -419,22 +430,46 @@ bool RChromeFilter::onSubWindow(QMdiSubWindow * subwin, QEvent * event)
         }
         return false;
     }
+    bool const pressing = subwin->property(PRESSED_PROPERTY).toBool();
+    if (QEvent::MouseMove == type)
+    {
+        if (pressing && !(static_cast<QMouseEvent *>(event)->buttons() & Qt::LeftButton))
+        {
+            // The release went elsewhere, such as to a popup that took the grab.
+            subwin->setProperty(PRESSED_PROPERTY, false);
+            return false;
+        }
+        // QMdiSubWindow would take a drag from the button for a move from the press it never saw.
+        return pressing;
+    }
     if (QEvent::MouseButtonPress != type && QEvent::MouseButtonRelease != type && QEvent::MouseButtonDblClick != type)
     {
         return false;
     }
     auto * mouse = static_cast<QMouseEvent *>(event);
-    if (Qt::LeftButton != mouse->button() || !RChromeStyle::detachRect(subwin).contains(mouse->position().toPoint()))
+    if (Qt::LeftButton != mouse->button())
     {
         return false;
     }
+    bool const inside = RChromeStyle::detachRect(subwin).contains(mouse->position().toPoint());
     if (QEvent::MouseButtonRelease == type)
     {
-        QObject * detacher = subwin->findChild<QObject *>(DETACHER_NAME, Qt::FindDirectChildrenOnly);
-        // Queued: the detach takes the widget out of the sub-window this event is still in.
-        QMetaObject::invokeMethod(detacher, "toggle", Qt::QueuedConnection);
+        subwin->setProperty(PRESSED_PROPERTY, false);
+        if (pressing && inside)
+        {
+            QObject * detacher = subwin->findChild<QObject *>(DETACHER_NAME, Qt::FindDirectChildrenOnly);
+            // Queued: the detach takes the widget out of the sub-window this event is still in.
+            QMetaObject::invokeMethod(detacher, "toggle", Qt::QueuedConnection);
+        }
+        return pressing;
     }
-    return true;
+    // The second press of a double click comes as a double click; only a press starts a click, and a press
+    // elsewhere ends one whose release was lost.
+    if (QEvent::MouseButtonPress == type)
+    {
+        subwin->setProperty(PRESSED_PROPERTY, inside);
+    }
+    return inside;
 }
 
 bool RChromeFilter::eventFilter(QObject * watched, QEvent * event)

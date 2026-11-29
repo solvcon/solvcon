@@ -11,7 +11,7 @@ from solvcon import testing
 
 try:
     from PySide6.QtCore import QEvent, QPointF, Qt
-    from PySide6.QtGui import QMouseEvent, QPalette
+    from PySide6.QtGui import QAction, QMouseEvent, QPalette
     from PySide6.QtWidgets import QApplication
     from solvcon import pilot
     from solvcon.pilot import _pilot_core, _style
@@ -98,6 +98,79 @@ class ChromeLiveTC(unittest.TestCase):
         self.assertTrue(self.app.detacher.detached)
         self.app.detacher.attach()
         _settle()
+
+    def test_a_drag_from_the_detach_button_does_not_move_the_window(self):
+        # The filter takes the press, so QMdiSubWindow never starts a move;
+        # a release off the button is no click either.
+        self.sub.showNormal()
+        _settle()
+        before = self.sub.pos()
+        x, y, width, height = _pilot_core.chrome_detach_rect(
+            self.sub.width())
+        start = QPointF(x + width / 2, y + height / 2)
+        end = start + QPointF(-60, 40)
+        for kind, point, button, buttons in (
+                (QEvent.MouseMove, start, Qt.NoButton, Qt.NoButton),
+                (QEvent.MouseButtonPress, start, Qt.LeftButton,
+                 Qt.LeftButton),
+                (QEvent.MouseMove, end, Qt.NoButton, Qt.LeftButton),
+                (QEvent.MouseButtonRelease, end, Qt.LeftButton,
+                 Qt.NoButton)):
+            QApplication.postEvent(self.sub, QMouseEvent(
+                kind, point, self.sub.mapToGlobal(point), button, buttons,
+                Qt.NoModifier))
+            _settle()
+        self.assertEqual(before, self.sub.pos())
+        self.assertFalse(self.app.detacher.detached)
+
+    def test_a_press_on_detach_lost_elsewhere_lets_the_window_move(self):
+        # A popup or another window can take the release of a press on the
+        # button; a drag of the bar after it still moves the window.
+        self.sub.showNormal()
+        _settle()
+        before = self.sub.pos()
+        x, y, width, height = _pilot_core.chrome_detach_rect(
+            self.sub.width())
+        button = QPointF(x + width / 2, y + height / 2)
+        start = QPointF(40, _style.chrome_metrics()['bar_height'] / 2)
+        end = start + QPointF(30, 20)
+        for kind, at, pressed, buttons in (
+                (QEvent.MouseButtonPress, button, Qt.LeftButton,
+                 Qt.LeftButton),
+                (QEvent.MouseMove, start, Qt.NoButton, Qt.NoButton),
+                (QEvent.MouseButtonPress, start, Qt.LeftButton,
+                 Qt.LeftButton),
+                (QEvent.MouseMove, end, Qt.NoButton, Qt.LeftButton),
+                (QEvent.MouseButtonRelease, end, Qt.LeftButton,
+                 Qt.NoButton)):
+            QApplication.postEvent(self.sub, QMouseEvent(
+                kind, at, self.sub.mapToGlobal(at), pressed, buttons,
+                Qt.NoModifier))
+            _settle()
+        self.assertNotEqual(before, self.sub.pos())
+        self.assertFalse(self.app.detacher.detached)
+
+    def test_a_click_where_a_hidden_bar_had_detach_does_not_detach(self):
+        # The tabbed view draws no bar, so the content starts at the top;
+        # a click it leaves unhandled reaches the sub-window there.
+        tabbed = next(a for a in self.mgr.mainWindow.findChildren(QAction)
+                      if "window.layout.tabbed" == a.objectName())
+        tabbed.setChecked(True)
+        _settle()
+        try:
+            x, y, width, height = _pilot_core.chrome_detach_rect(
+                self.sub.width())
+            point = QPointF(x + width / 2, y + height / 2)
+            for kind, buttons in ((QEvent.MouseButtonPress, Qt.LeftButton),
+                                  (QEvent.MouseButtonRelease, Qt.NoButton)):
+                QApplication.postEvent(self.sub, QMouseEvent(
+                    kind, point, self.sub.mapToGlobal(point), Qt.LeftButton,
+                    buttons, Qt.NoModifier))
+                _settle()
+            self.assertFalse(self.app.detacher.detached)
+        finally:
+            tabbed.setChecked(False)
+            _settle()
 
     def test_one_click_on_maximize_maximizes(self):
         # The pointer arrives over the button before the press, as a real

@@ -38,12 +38,23 @@ class ResultsTC(unittest.TestCase):
         self.assertIsNone(results.note)
 
     def test_a_fresh_run_has_nothing_to_judge_yet(self):
+        # The L1 error at step 0 would only measure the cell straddling x0.
         results = _presenter.results(_session(0))
+        for row in results.states + results.fronts:
+            with self.subTest(row=row.label):
+                self.assertEqual(panel.pending_row(row.label, row.exact),
+                                 row)
+                self.assertTrue(row.exact.text)
+        self.assertEqual({"-"}, {text for _, text in results.rows})
+        self.assertEqual(panel.PENDING_NOTE, results.note)
+
+    def test_a_short_run_has_no_star_cells_and_no_fronts_yet(self):
+        results = _presenter.results(_session(1))
         self.assertEqual({"no cells"},
                          {row.computed.text for row in results.states})
         self.assertEqual({"not formed"},
                          {row.computed.text for row in results.fronts})
-        self.assertEqual("-", dict(results.rows)['CFL'])
+        self.assertIsNone(results.note)
 
     def test_a_wave_out_of_the_tube_voids_the_comparison(self):
         results = _presenter.results(_session(50, xmin=-2.0, xmax=2.0,
