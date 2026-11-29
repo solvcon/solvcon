@@ -5,6 +5,7 @@
 """The chrome of the sub-windows and of the dock panels: one bar drawn
 from the palette, its buttons, and the note of a panel."""
 
+import os
 import unittest
 
 try:
@@ -21,6 +22,7 @@ except ImportError:
 
 #: The property the chrome keeps the hover of a detach button in.
 _DETACH_HOVER = "solvconChromeDetachHover"
+_CHROME_ENV = "SOLVCON_PILOT_CHROME"
 
 
 def _settle():
@@ -110,6 +112,21 @@ class ChromeTC(unittest.TestCase):
         self.app.detacher.attach()
         _settle()
         self.assertFalse(self.sub.property(_DETACH_HOVER))
+
+    def test_native_turns_the_chrome_off(self):
+        # The area and the docks read the switch as they are set up, once
+        # a run, so only the switch can be tried in this process.
+        saved = os.environ.get(_CHROME_ENV)
+        os.environ[_CHROME_ENV] = "native"
+        try:
+            self.assertFalse(_pilot_core.chrome_enabled())
+            self.assertFalse(panel.DockChrome(mgr=self.mgr).enabled)
+        finally:
+            if saved is None:
+                del os.environ[_CHROME_ENV]
+            else:
+                os.environ[_CHROME_ENV] = saved
+        self.assertTrue(_pilot_core.chrome_enabled())
 
     def test_detach_heads_the_system_menu(self):
         first = self.sub.systemMenu().actions()[0]

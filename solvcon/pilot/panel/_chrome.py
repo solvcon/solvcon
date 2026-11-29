@@ -142,6 +142,8 @@ class DockTitleBar(_style.PaletteStyle, QWidget):
     def _float(self):
         self.dock.setFloating(not self.dock.isFloating())
 
+    # True until __init__ is done: a palette event can reach the bar while
+    # it is built, before its labels and buttons exist to restyle.
     _styling = True
 
     def _apply_style(self):
