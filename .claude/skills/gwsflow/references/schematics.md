@@ -21,8 +21,10 @@ figure into the repository.
 
 ## Per figure
 
-1. **Draw**: build the slide with one guarded `presentations.batchUpdate`.
-   Shape text defaults to centered and gray; set alignment and color.
+1. **Draw**: build the slide with one guarded `presentations.batchUpdate`
+   from `scripts/slidegen.py`. Shape text defaults to centered and gray,
+   so the script sets alignment and color. Keep each body under about 40 KB
+   by sending one slide per call.
 2. **Look**: render `getThumbnail` at `WIDTH2000_PX`, the largest size, not
    the smaller default, and view it. Fix overflow and overlap, then redo.
 3. **Keep**: download that 2000-px PNG and upload it to the folder as

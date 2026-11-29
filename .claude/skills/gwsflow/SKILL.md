@@ -112,6 +112,19 @@ rendered text with images, then a code review guide in each PR tab) and
 - Clean up only what the user names (branches, worktrees). Never trash a
   Drive file.
 
+## Helpers
+
+Two scripts in `scripts/` write the request bodies, so the agent writes a
+short spec instead of raw JSON and never computes a document index by hand.
+Run them with `--help` for the spec format.
+
+- `scripts/slidegen.py` turns an inch-grid spec of boxes, text boxes, and
+  arrows into one guarded `presentations.batchUpdate` body per slide.
+- `scripts/doccompose.py` turns a block list or a Markdown draft into two
+  `documents.batchUpdate` request lists: the text with `[[IMG:NN]]`
+  markers, then the captioned images, bottom-up, each linked to its
+  snapshot file.
+
 ## Rules
 
 - Title the tabs you author `claude MMDD <topic>`, where MMDD is the month
@@ -140,8 +153,8 @@ rendered text with images, then a code review guide in each PR tab) and
 - Image URLs from `getThumbnail` and from a staging doc open without
   credentials while they last. Pass them only to `insertInlineImage`; never
   write them into a tab, a caption, memory, a commit, or GitHub.
-- Keep Google Docs tooling out of the solvcon tree outside this skill. A
-  session's builder scripts stay in its scratchpad.
+- Keep Google Docs tooling out of the solvcon tree outside this skill.
+  Extend the helpers here instead of writing a new builder per session.
 - Report outcomes as they are, and name skipped checks and failed runs.
 
 <!-- vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79: -->

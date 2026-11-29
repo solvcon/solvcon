@@ -22,7 +22,11 @@
    that verify the change. Quote the key hunks of the branch as
    syntax-highlighted snippets, each labeled with its path and line range.
 
-The source always comes before the rendered text.
+The source always comes before the rendered text. `scripts/doccompose.py`
+builds both from one Markdown string: a `code` block for the source and an
+`md` block for the rendered text. For the code review guide, a
+`code` block with a language name (`["code", text, "python"]`) colors
+the tokens, and `append_at` adds the guide to the end of an existing tab.
 
 ## Prose
 
