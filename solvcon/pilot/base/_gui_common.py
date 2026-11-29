@@ -188,6 +188,25 @@ def keep_filling(subwindow, area):
     subwindow.windowStateChanged.connect(on_state)
 
 
+def show_maximized(subwindow, area):
+    """Show ``subwindow`` maximized over the whole of its area.
+
+    A sub-window added while another is maximized takes the maximized
+    state from the area without its geometry, and stays at the size it
+    was added with; a second ``showMaximized()`` then does nothing, since
+    the state is already set.  Passing through the normal state makes it
+    fill the area.
+
+    :param subwindow: The ``QMdiSubWindow`` to show.
+    :param area: The ``QMdiArea`` holding it, from the manager.
+    """
+    subwindow.showMaximized()
+    # A maximized sub-window takes the whole viewport, where it sits.
+    if subwindow.geometry() != area.viewport().rect():
+        subwindow.showNormal()
+        subwindow.showMaximized()
+
+
 def setup_app_subwindow(subwindow, mgr, app_config):
     """Give the sub-window of an app what every app window has: the size
     grip, a detacher that moves it out of the main window and back, the

@@ -57,6 +57,10 @@ class AppSubwindowSizeTC(unittest.TestCase):
         second.open()
         _settle()
         full = self.area.viewport().rect().size()
+        # The second takes the maximized state from the area, and has to
+        # take the size with it.
+        self.assertTrue(second.subwindow.isMaximized())
+        self.assertEqual(full, second.subwindow.size())
         self.assertFalse(first.subwindow.isMaximized())
         self.assertEqual(full, first.subwindow.size())
         # Back to the first, the second, opened over a maximized one, keeps
