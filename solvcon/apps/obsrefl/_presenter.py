@@ -43,12 +43,17 @@ def _no_cells(zone):
             panel.Cell("-", 'muted'))
 
 
-def _zone_rows(infos):
+def _zone_rows(session, infos):
     """Return a :class:`~solvcon.pilot.panel.ResultRow` per zone of
-    ``infos``."""
+    ``infos``, with nothing to compare at step 0."""
     rows = []
     for info in infos:
         exact = panel.Cell(panel.format_number(info.analytic))
+        if 0 == session.step:
+            # The zones still hold the free stream everywhere, so an error
+            # would only measure how far the flow has to go.
+            rows.append(panel.pending_row(f"zone {info.zone}", exact))
+            continue
         if 0 == info.count:
             computed, error = _no_cells(info.zone)
         else:
@@ -91,6 +96,9 @@ def _fit_rows(session):
             exact = panel.Cell("none", 'muted',
                                "the domain is too short to hold the "
                                "reflection")
+        if 0 == session.step:
+            rows.append(panel.pending_row(label, exact))
+            continue
         if not (formed and math.isfinite(value)):
             rows.append(panel.ResultRow(label, unformed, exact,
                                         panel.Cell("-", 'muted')))
@@ -122,10 +130,11 @@ def results(session, name):
 
     A zone error is toned by :func:`~solvcon.pilot.panel.tone_of`; a zone
     the margin leaves empty reads "no cells", and a fit through fewer than
-    two crossings "not formed", both muted.  A field without an exact
-    value has no zone rows, and the fits, which always read the density,
-    stay.  The note says, in the bad tone, when the reflected shock
-    reaches the top inlet.
+    two crossings "not formed", both muted.  Before the first step every
+    row holds the exact value against empty cells, and the note says to
+    run a step.  A field without an exact value has no zone rows, and the
+    fits, which always read the density, stay.  The note says, in the bad
+    tone, when the reflected shock reaches the top inlet.
 
     :param session: The :class:`~._session.ReflectionSession` to read.
     :param name: The field the zone rows compare.
@@ -136,21 +145,7 @@ def results(session, name):
     analysis = session.analysis
     label = _viewmodel.FIELD_LABELS[name]
     infos = session.zone_info(name)
-    zones = _zone_rows(infos)
-    note = None
-    if not infos:
-        note = (f"The {label} has no exact value to compare.", 'muted')
-    elif not analysis.has_reflection:
-        note = ("The domain is too short to hold the reflection: there is "
-                "no zone 3 and no wall x.", 'muted')
-    elif session.shock.reflected_shock_hits_top():
-        note = ("The reflected shock reaches the top inlet, so the "
-                "three-zone analytic solution does not apply.", 'bad')
-    else:
-        empty = [str(info.zone) for info in infos if 0 == info.count]
-        if empty:
-            note = (f"The margin leaves zone {', '.join(empty)} without "
-                    f"cells; a finer mesh fills it.", 'muted')
+    zones = _zone_rows(session, infos)
     caption = (f"A zone mean leaves out the cells within "
                f"{analysis.margin:.0%} of the domain height of a shock, and "
                f"its error is relative to the exact zone value.  The fits "
@@ -159,7 +154,30 @@ def results(session, name):
     return _viewmodel.Results(field=label, zones=zones,
                               fits=_fit_rows(session),
                               rows=_run_rows(session), caption=caption,
-                              note=note)
+                              note=_note(session, infos))
+
+
+def _note(session, infos):
+    """Return the note of the card, or None.
+
+    What the geometry of the problem rules out comes first, for any
+    field; then the first step the card waits for; then the zones the
+    margin leaves empty.  A field without an exact value says so in its
+    empty zones table, not again here.
+    """
+    if not session.analysis.has_reflection:
+        return ("The domain is too short to hold the reflection: there is "
+                "no zone 3 and no wall x.", 'muted')
+    if session.shock.reflected_shock_hits_top():
+        return ("The reflected shock reaches the top inlet, so the "
+                "three-zone analytic solution does not apply.", 'bad')
+    if 0 == session.step:
+        return panel.PENDING_NOTE
+    empty = [str(info.zone) for info in infos if 0 == info.count]
+    if empty:
+        return (f"The margin leaves zone {', '.join(empty)} without "
+                f"cells; a finer mesh fills it.", 'muted')
+    return None
 
 
 def field_frame(session, display):

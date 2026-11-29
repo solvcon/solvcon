@@ -13,6 +13,7 @@ import typing
 
 __all__ = [
     'Cell',
+    'PENDING_NOTE',
     'RUN_STATES',
     'ResultRow',
     'StripState',
@@ -21,6 +22,7 @@ __all__ = [
     'format_number',
     'format_sci',
     'format_signed',
+    'pending_row',
     'tone_of',
 ]
 
@@ -51,6 +53,27 @@ class ResultRow(typing.NamedTuple):
     exact: Cell
     #: The :class:`Cell` of the error between them.
     error: Cell
+
+
+#: The tip of a cell that waits for the first step.
+PENDING_TIP = "run a step to compare"
+#: The ``(text, tone)`` note of a results card that waits for the first
+#: step.
+PENDING_NOTE = ("Run a step to compare with the exact values.", 'muted')
+
+
+def pending_row(label, exact):
+    """Return the :class:`ResultRow` of ``label`` before the run has taken
+    a step: the exact value, and empty cells where the computed value and
+    the error will go.
+
+    :param label: What the row is of.
+    :param exact: The :class:`Cell` of the exact value.
+    """
+    # Empty rather than a dash: a dash right-aligned before the exact value
+    # reads as its minus sign.
+    blank = Cell("", 'muted', PENDING_TIP)
+    return ResultRow(label, blank, exact, blank)
 
 
 class StripState(typing.NamedTuple):
