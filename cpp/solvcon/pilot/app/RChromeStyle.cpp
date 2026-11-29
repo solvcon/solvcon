@@ -364,7 +364,9 @@ bool RChromeStyle::hasDetacher(QWidget const * subwin)
 
 QRect RChromeStyle::detachRect(QMdiSubWindow const * subwin)
 {
-    if (!hasDetacher(subwin))
+    // The tabbed view draws no bar, so the content starts where the button would be.
+    QMdiArea const * area = subwin != nullptr ? subwin->mdiArea() : nullptr;
+    if (!hasDetacher(subwin) || (area != nullptr && QMdiArea::TabbedView == area->viewMode()))
     {
         return QRect();
     }
