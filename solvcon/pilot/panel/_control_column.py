@@ -4,7 +4,7 @@
 
 """The control column an app docks beside its window."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QFrame, QScrollArea, QVBoxLayout, QWidget
 
 from . import _app_widgets
@@ -27,7 +27,8 @@ class ControlColumn(_app_widgets.Styled, QScrollArea):
     :param opened: The group open at start, or None for all folded.
     """
 
-    #: The fixed width of the column, in device-independent pixels.
+    #: The width the column opens at and the least it narrows to, in
+    #: device-independent pixels.
     WIDTH = 300
     ROLES = ("buttons", "card", "fold", "form")
 
@@ -59,7 +60,7 @@ class ControlColumn(_app_widgets.Styled, QScrollArea):
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setFixedWidth(self.WIDTH)
+        self.setMinimumWidth(self.WIDTH)
         self._styling = False
         self._apply_style()
 
@@ -77,6 +78,9 @@ class ControlColumn(_app_widgets.Styled, QScrollArea):
         self.card.restyle()
         for group in self.groups:
             group.restyle()
+
+    def sizeHint(self):
+        return QSize(self.WIDTH, super().sizeHint().height())
 
     def keyPressEvent(self, event):
         if self.key_pressed is None or not self.key_pressed(event):
