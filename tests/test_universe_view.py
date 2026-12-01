@@ -69,6 +69,30 @@ class ViewTransform2dTC(unittest.TestCase):
         # pan_y - zoom*world_y = 20 - 4*3 = 8  (+Y-up flip)
         self.assertEqual(sy, 8.0)
 
+    def test_screen_from_world_point(self):
+        """The point overload applies the same formula as the scalar one
+        and returns a Point3dFp64 holding screen pixels, with z zeroed.
+        """
+        v = solvcon.ViewTransform2dFp64()
+        v.pan(10.0, 20.0)
+        v.zoom = 4.0
+        s = v.screen_from_world(solvcon.Point3dFp64(2.0, 3.0, 7.0))
+        self.assertIsInstance(s, solvcon.Point3dFp64)
+        self.assertEqual((s.x, s.y, s.z), (18.0, 8.0, 0.0))
+
+    def test_world_from_screen_point(self):
+        """The point overload inverts the scalar formula and round-trips
+        through screen_from_world.
+        """
+        v = solvcon.ViewTransform2dFp64()
+        v.pan(10.0, 20.0)
+        v.zoom = 4.0
+        w = v.world_from_screen(solvcon.Point3dFp64(18.0, 8.0))
+        self.assertIsInstance(w, solvcon.Point3dFp64)
+        self.assertEqual((w.x, w.y, w.z), (2.0, 3.0, 0.0))
+        back = v.world_from_screen(v.screen_from_world(w))
+        self.assertEqual((back.x, back.y), (2.0, 3.0))
+
     def test_zoom_scales_around_origin(self):
         """`zoom_at(factor, 0, 0)` scales world distances by factor in
         screen pixels with the screen origin held fixed. The +Y flip

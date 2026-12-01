@@ -20,6 +20,10 @@
 #include <limits>
 #include <tuple>
 
+// Declared, not defined: Point3d::asQPointF names the type only in a template
+// default, so the core compiles without Qt and only the pilot instantiates it.
+class QPointF;
+
 namespace solvcon
 {
 
@@ -97,6 +101,10 @@ public:
     value_type z() const { return m_coord[2]; }
     value_type & z() { return m_coord[2]; }
     void set_z(value_type v) { z() = v; }
+
+    /// Return (x, y) as a Qt point, dropping z. Include <QPointF> to call it.
+    template <typename Q = QPointF>
+    Q asQPointF() const { return Q(x(), y()); }
 
     T operator[](size_t i) const { return m_coord[i]; }
     T & operator[](size_t i) { return m_coord[i]; }
