@@ -62,7 +62,7 @@ jobs:
 
     strategy:
       matrix:
-        os: [ubuntu-24.04]
+        os: [ubuntu-26.04]
         cmake_build_type: [Release]
 
       fail-fast: false
@@ -158,6 +158,13 @@ jobs:
               cmake_build_type: Release
               build_metal: OFF
               make_parallel: -j4
+            # The Ubuntu 26.04 LTS trial runs beside 24.04 (#1594). Its
+            # ccache_tag keeps its cache apart from the 24.04 one.
+            - os: ubuntu-26.04
+              cmake_build_type: Release
+              build_metal: OFF
+              make_parallel: -j4
+              ccache_tag: -ubuntu-26.04
             - os: macos-26
               cmake_build_type: RelWithDebInfo
               build_metal: ON
@@ -195,8 +202,8 @@ jobs:
     - name: ccache
       uses: hendrikmuhs/ccache-action@v1.2.23
       with:
-        key: ${{ runner.os }}-${{ matrix.cmake_build_type }}
-        restore-keys: ${{ runner.os }}-${{ matrix.cmake_build_type }}
+        key: ${{ runner.os }}${{ matrix.ccache_tag }}-${{ matrix.cmake_build_type }}
+        restore-keys: ${{ runner.os }}${{ matrix.ccache_tag }}-${{ matrix.cmake_build_type }}
         save: ${{ github.event_name != 'pull_request' }}
         # Bound the cache so it does not grow without limit across the rolling
         # key. A master push saves this cache; pull requests restore it (a PR
@@ -303,9 +310,9 @@ jobs:
        ((vars.SCGH_PUSH_RUN_BRANCH || vars.MMGH_PUSH_RUN_BRANCH) == '*' ||
         contains(vars.SCGH_PUSH_RUN_BRANCH || vars.MMGH_PUSH_RUN_BRANCH, github.ref_name))))
 
-    name: build_cuda_ubuntu-24.04
+    name: build_cuda_ubuntu-26.04
 
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     timeout-minutes: ${{ fromJSON(vars.SCGH_TIMEOUT_BUILD || vars.MMGH_TIMEOUT_BUILD || '45') }}
 
@@ -345,7 +352,7 @@ jobs:
           VERBOSE=1 USE_CLANG_TIDY=OFF \
           BUILD_QT=OFF BUILD_CUDA=ON \
           CMAKE_CUDA_ARCHITECTURES=all-major \
-          CMAKE_CUDA_HOST_COMPILER=g++-14
+          CMAKE_CUDA_HOST_COMPILER=${CUDA_HOST_CXX}
         echo "::endgroup::"
 
   send_email_on_failure:
