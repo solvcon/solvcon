@@ -39,7 +39,7 @@ jobs:
     # one runs this by hand.
     if: github.event_name == 'workflow_dispatch' || github.event.repository.fork == false
 
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     timeout-minutes: 15
 

@@ -80,7 +80,7 @@ jobs:
         # macos-26 is arm64 with 7 GB RAM; parallelism is capped via NPROC
         # in the env block above so clang-tidy does not OOM.
         include:
-          - os: ubuntu-24.04
+          - os: ubuntu-26.04
             cmake_build_type: Debug
             build_metal: OFF
           - os: macos-26

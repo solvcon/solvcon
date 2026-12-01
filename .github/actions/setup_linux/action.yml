@@ -56,16 +56,20 @@ runs:
         # Reference: https://apt.kitware.com/
         sudo contrib/ci/retry-apt-get.sh -y update
         sudo contrib/ci/retry-apt-get.sh -qy install ca-certificates gpg wget
-        test -f /usr/share/doc/kitware-archive-keyring/copyright || \
-            wget -O - https://apt.kitware.com/keys/kitware-archive-latest.asc 2>/dev/null | \
-            gpg --dearmor - | \
-            sudo tee /usr/share/keyrings/kitware-archive-keyring.gpg >/dev/null
-        echo 'deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ noble main' | \
-            sudo tee /etc/apt/sources.list.d/kitware.list >/dev/null
-        sudo contrib/ci/retry-apt-get.sh -qq update
-        test -f /usr/share/doc/kitware-archive-keyring/copyright || \
-            sudo rm /usr/share/keyrings/kitware-archive-keyring.gpg
-        sudo contrib/ci/retry-apt-get.sh -qy install kitware-archive-keyring
+        # 26.04 carries cmake 4 in its own archive and needs no Kitware repo.
+        . /etc/os-release
+        if [ "${VERSION_ID}" != "26.04" ] ; then
+          test -f /usr/share/doc/kitware-archive-keyring/copyright || \
+              wget -O - https://apt.kitware.com/keys/kitware-archive-latest.asc 2>/dev/null | \
+              gpg --dearmor - | \
+              sudo tee /usr/share/keyrings/kitware-archive-keyring.gpg >/dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ noble main' | \
+              sudo tee /etc/apt/sources.list.d/kitware.list >/dev/null
+          sudo contrib/ci/retry-apt-get.sh -qq update
+          test -f /usr/share/doc/kitware-archive-keyring/copyright || \
+              sudo rm /usr/share/keyrings/kitware-archive-keyring.gpg
+          sudo contrib/ci/retry-apt-get.sh -qy install kitware-archive-keyring
+        fi
         sudo contrib/ci/retry-apt-get.sh -qy install \
             sudo curl git build-essential make cmake libc6-dev gcc g++ \
             libopenblas-dev \
@@ -96,9 +100,13 @@ runs:
       shell: bash
       run: |
         echo "::group::Install clang-tidy for lint"
-        # Install clang-tidy-22 from LLVM repository for full C++23 support
-        wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
-        echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+        # Install clang-tidy-22 for full C++23 support. 26.04 carries it in
+        # its own archive; older releases take it from the LLVM repository.
+        . /etc/os-release
+        if [ "${VERSION_ID}" != "26.04" ] ; then
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+        fi
         sudo contrib/ci/retry-apt-get.sh -qq update
         sudo contrib/ci/retry-apt-get.sh -qy install clang-tidy-22
         sudo ln -fs "$(which clang-tidy-22)" "/usr/local/bin/clang-tidy"
@@ -115,7 +123,11 @@ runs:
       shell: bash
       run: |
         echo "::group::Install and configure gcc-16"
-        sudo contrib/ci/add-ppa.sh ppa:ubuntu-toolchain-r/test
+        # 26.04 carries gcc-16 in its own archive and needs no PPA.
+        . /etc/os-release
+        if [ "${VERSION_ID}" != "26.04" ] ; then
+          sudo contrib/ci/add-ppa.sh ppa:ubuntu-toolchain-r/test
+        fi
         sudo contrib/ci/retry-apt-get.sh -qq update
         sudo contrib/ci/retry-apt-get.sh -qy install gcc-16 g++-16
         sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 100
@@ -129,12 +141,29 @@ runs:
       shell: bash
       run: |
         echo "::group::install CUDA toolkit"
-        wget -qO cuda-keyring_1.1-1_all.deb https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
-        echo "d2a6b11c096396d868758b86dab1823b25e14d70333f1dfa74da5ddaf6a06dba  cuda-keyring_1.1-1_all.deb" | sha256sum --check -
+        # NVIDIA's 26.04 repository starts at CUDA 13.3, so 26.04 takes 13.4,
+        # which accepts the gcc-16 installed above as its host compiler (the
+        # recipe of contrib/dependency/build-scdv.sh). 24.04 keeps 13.0, which
+        # needs g++-14. CUDA_HOST_CXX carries the choice to the build step.
+        . /etc/os-release
+        if [ "${VERSION_ID}" = "26.04" ] ; then
+          cuda_repo=ubuntu2604
+          cuda_sha=f7f474b5f6a4adf987aa587920df00e713285958ef6a913dda1945a544a3099e
+          cuda_ver=13-4
+          host_cxx=g++-16
+        else
+          cuda_repo=ubuntu2404
+          cuda_sha=d2a6b11c096396d868758b86dab1823b25e14d70333f1dfa74da5ddaf6a06dba
+          cuda_ver=13-0
+          host_cxx=g++-14
+        fi
+        wget -qO cuda-keyring_1.1-1_all.deb https://developer.download.nvidia.com/compute/cuda/repos/${cuda_repo}/x86_64/cuda-keyring_1.1-1_all.deb
+        echo "${cuda_sha}  cuda-keyring_1.1-1_all.deb" | sha256sum --check -
         sudo dpkg -i cuda-keyring_1.1-1_all.deb
         sudo contrib/ci/retry-apt-get.sh -qq update
-        sudo contrib/ci/retry-apt-get.sh -qy install cuda-nvcc-13-0 cuda-cudart-dev-13-0 g++-14
-        echo "/usr/local/cuda-13.0/bin" >> "${GITHUB_PATH}"
+        sudo contrib/ci/retry-apt-get.sh -qy install cuda-nvcc-${cuda_ver} cuda-cudart-dev-${cuda_ver} ${host_cxx}
+        echo "/usr/local/cuda-${cuda_ver/-/.}/bin" >> "${GITHUB_PATH}"
+        echo "CUDA_HOST_CXX=${host_cxx}" >> "${GITHUB_ENV}"
         echo "::endgroup::"
 
     - name: install qt
