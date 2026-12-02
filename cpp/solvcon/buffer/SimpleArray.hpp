@@ -2170,11 +2170,18 @@ public:
     {
         if (this != &other)
         {
-            *m_buffer = *(other.m_buffer); // Size is checked inside.
-            m_shape = other.m_shape;
-            m_stride = other.m_stride;
-            m_nghost = other.m_nghost;
-            update_data_pointers(other.logical_data_offset());
+            if (m_buffer && other.m_buffer)
+            {
+                *m_buffer = *(other.m_buffer); // Size is checked inside.
+                m_shape = other.m_shape;
+                m_stride = other.m_stride;
+                m_nghost = other.m_nghost;
+                update_data_pointers(other.logical_data_offset());
+            }
+            else
+            {
+                SimpleArray(other).swap(*this);
+            }
         }
         return *this;
     }

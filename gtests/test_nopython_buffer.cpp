@@ -379,6 +379,111 @@ TEST(SimpleArray, construction)
     EXPECT_EQ(arr_int.nbody(), 17);
 }
 
+TEST(SimpleArray, copy_assignment_empty_shape)
+{
+    using array_type = solvcon::SimpleArray<double>;
+    using shape_type = array_type::shape_type;
+
+    for (bool const source_has_buffer : {false, true})
+    {
+        for (bool const destination_has_buffer : {false, true})
+        {
+            SCOPED_TRACE(source_has_buffer);
+            SCOPED_TRACE(destination_has_buffer);
+            array_type source(source_has_buffer ? shape_type{2, 3} : shape_type{});
+            array_type destination(destination_has_buffer ? shape_type{3, 2} : shape_type{});
+            source.fill(2.0);
+            if (source_has_buffer)
+            {
+                source.set_nghost(1);
+            }
+
+            EXPECT_EQ(&destination, &(destination = source));
+            EXPECT_EQ(source.shape(), destination.shape());
+            EXPECT_EQ(source.stride(), destination.stride());
+            EXPECT_EQ(source.nghost(), destination.nghost());
+            if (source_has_buffer)
+            {
+                EXPECT_NE(source.logical_data(), destination.logical_data());
+                EXPECT_EQ(destination.logical_data() + 3, destination.body());
+                EXPECT_EQ(2.0, destination.at(shape_type{-1, 2}));
+                source.fill(3.0);
+                EXPECT_EQ(2.0, destination.at(shape_type{0, 0}));
+            }
+            else
+            {
+                EXPECT_EQ(nullptr, destination.logical_data());
+                EXPECT_EQ(nullptr, destination.body());
+            }
+        }
+    }
+}
+
+TEST(SimpleArray, copy_assignment_zero_size)
+{
+    using array_type = solvcon::SimpleArray<double>;
+    using shape_type = array_type::shape_type;
+
+    array_type source(shape_type{0, 3}, 32, solvcon::with_alignment_t{});
+    array_type destination(shape_type{});
+    destination = source;
+    EXPECT_EQ(source.shape(), destination.shape());
+    EXPECT_EQ(source.stride(), destination.stride());
+    EXPECT_EQ(0, destination.buffer().nbytes());
+    EXPECT_EQ(32, destination.alignment());
+    EXPECT_NE(&source.buffer(), &destination.buffer());
+
+    array_type const empty(shape_type{});
+    destination = empty;
+    EXPECT_TRUE(destination.shape().empty());
+    EXPECT_TRUE(destination.stride().empty());
+    EXPECT_EQ(nullptr, destination.logical_data());
+    EXPECT_EQ(0, destination.alignment());
+}
+
+TEST(SimpleArray, copy_assignment_self)
+{
+    using array_type = solvcon::SimpleArray<double>;
+    using shape_type = array_type::shape_type;
+
+    for (shape_type const & shape : {shape_type{}, shape_type{0, 3}, shape_type{2, 3}})
+    {
+        array_type array(shape);
+        array.fill(2.0);
+        double const * const original_data = array.logical_data();
+        array_type const & source = array;
+
+        EXPECT_EQ(&array, &(array = source));
+        EXPECT_EQ(shape, array.shape());
+        EXPECT_EQ(original_data, array.logical_data());
+        if (original_data)
+        {
+            EXPECT_EQ(2.0, array.at(shape_type{0, 0}));
+        }
+    }
+}
+
+TEST(SimpleArray, copy_assignment_preserves_existing_buffer)
+{
+    using array_type = solvcon::SimpleArray<double>;
+    using shape_type = array_type::shape_type;
+
+    array_type const source(shape_type{2, 3}, 2.0);
+    array_type destination(shape_type{3, 2}, 1.0);
+    auto buffer = destination.buffer().shared_from_this();
+    array_type view(shape_type{3, 2}, buffer);
+
+    destination = source;
+    EXPECT_EQ(buffer.get(), &destination.buffer());
+    EXPECT_EQ(2.0, view.at(shape_type{0, 0}));
+
+    array_type const larger(shape_type{7}, 3.0);
+    EXPECT_THROW(destination = larger, std::out_of_range);
+    EXPECT_EQ(buffer.get(), &destination.buffer());
+    EXPECT_EQ(source.shape(), destination.shape());
+    EXPECT_EQ(2.0, destination.at(shape_type{0, 0}));
+}
+
 TEST(SimpleArray, float16_storage)
 {
     namespace sc = solvcon;
