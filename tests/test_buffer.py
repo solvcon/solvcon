@@ -586,11 +586,39 @@ class SimpleArrayBasicTC(unittest.TestCase):
         np.testing.assert_equal(sarr_ref.ndarray[...], sarr.ndarray[...])
 
         self.assertFalse(sarr_clone is sarr)
+        self.assertEqual(sarr.shape, sarr_clone.shape)
+        self.assertEqual(sarr.stride, sarr_clone.stride)
         np.testing.assert_equal(sarr_clone.ndarray[...], sarr.ndarray[...])
 
         sarr[0, 0, 3] = 3.0
         self.assertEqual(sarr_ref[0, 0, 3], 3.0)
         self.assertEqual(sarr_clone[0, 0, 3], 2.0)
+
+    def test_SimpleArray_clone_empty_shape(self):
+        sarr = solvcon.SimpleArrayFloat64(shape=[])
+        sarr_clone = sarr.clone()
+
+        self.assertIsNot(sarr, sarr_clone)
+        self.assertEqual((), sarr_clone.shape)
+        self.assertEqual((), sarr_clone.stride)
+        self.assertEqual(sarr.size, sarr_clone.size)
+        self.assertEqual(sarr.nbytes, sarr_clone.nbytes)
+        with self.assertRaisesRegex(
+                IndexError, 'cannot slice an array without storage'):
+            sarr_clone[...]
+
+    def test_SimpleArray_clone_zero_size(self):
+        for shape in ((0,), (0, 3), (3, 0), (2, 1, 0)):
+            with self.subTest(shape=shape):
+                sarr = solvcon.SimpleArrayFloat64(shape=shape)
+                sarr_clone = sarr.clone()
+
+                self.assertIsNot(sarr, sarr_clone)
+                self.assertEqual(shape, sarr_clone.shape)
+                self.assertEqual(sarr.stride, sarr_clone.stride)
+                self.assertEqual(0, sarr_clone.size)
+                self.assertEqual(0, sarr_clone.nbytes)
+                np.testing.assert_array_equal(sarr.ndarray, sarr_clone.ndarray)
 
     def test_SimpleArray_transpose(self):
         def check_equal(sarr, ndarr):
