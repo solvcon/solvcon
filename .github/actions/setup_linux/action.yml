@@ -119,22 +119,57 @@ runs:
             "git+https://github.com/matus-chochlik/ctcache.git@0c7fee26e09ae8a393ed7d56164102da118ab23a"
         echo "::endgroup::"
 
-    - name: Install and configure gcc-16
+    - name: Add the gcc-16 source
+      id: gcc16
       shell: bash
       run: |
-        echo "::group::Install and configure gcc-16"
+        echo "::group::Add the gcc-16 source"
         # 26.04 carries gcc-16 in its own archive and needs no PPA.
         . /etc/os-release
         if [ "${VERSION_ID}" != "26.04" ] ; then
           sudo contrib/ci/add-ppa.sh ppa:ubuntu-toolchain-r/test
         fi
         sudo contrib/ci/retry-apt-get.sh -qq update
-        sudo contrib/ci/retry-apt-get.sh -qy install gcc-16 g++-16
+        version="$(apt-cache policy gcc-16 | awk '/Candidate:/ { print $2 }')"
+        echo "key=apt-gcc16-${ID}-${VERSION_ID}-$(dpkg --print-architecture)-${version}" >> "${GITHUB_OUTPUT}"
+        echo "dir=${RUNNER_TEMP}/apt-gcc16" >> "${GITHUB_OUTPUT}"
+        echo "::endgroup::"
+
+    # The gcc-16 packages and the runtime upgrades they pull in come to about
+    # 300 MB, which a slow mirror can fail to deliver. Each package carries the
+    # gcc-16 version that the key holds, so a new gcc-16 build saves a new
+    # entry. The save follows the install, so a later failing step keeps it.
+    - name: Restore the gcc-16 packages
+      id: gcc16-cache
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ steps.gcc16.outputs.dir }}/*.deb
+        key: ${{ steps.gcc16.outputs.key }}
+
+    - name: Install and configure gcc-16
+      shell: bash
+      run: |
+        echo "::group::Install and configure gcc-16"
+        archives="${{ steps.gcc16.outputs.dir }}"
+        sudo mkdir -p "${archives}/partial"
+        # On a cache miss, a slow mirror needs more than the default 120 s
+        # per attempt.
+        sudo TIMEOUT=300 contrib/ci/retry-apt-get.sh -qy \
+            "-oDir::Cache::Archives=${archives}" install gcc-16 g++-16
         sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 100
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-16 100
         sudo update-alternatives --install /usr/bin/cc cc /usr/bin/gcc-16 100
         sudo update-alternatives --install /usr/bin/c++ c++ /usr/bin/g++-16 100
         echo "::endgroup::"
+
+    # A pull request restores the entry from master and saves none, so it
+    # spends no cache quota.
+    - name: Save the gcc-16 packages
+      if: steps.gcc16-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ steps.gcc16.outputs.dir }}/*.deb
+        key: ${{ steps.gcc16-cache.outputs.cache-primary-key }}
 
     - name: install CUDA toolkit
       if: ${{ inputs.workflow == 'build_cuda' }}
