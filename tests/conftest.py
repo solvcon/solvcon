@@ -79,6 +79,19 @@ def pytest_configure(config):
     _saved_config_home = os.environ.get("SOLVCON_CONFIG_HOME")
     _config_home = tempfile.mkdtemp(prefix="solvcon-test-config-")
     os.environ["SOLVCON_CONFIG_HOME"] = _config_home
+    _reset_theme()
+
+
+def _reset_theme():
+    """Give a running pilot the theme of an empty configuration."""
+    # The pilot builds its theme manager, which reads the saved theme, before
+    # pytest starts, so the scratch directory above comes too late for it.
+    if QtWidgets is None or QtWidgets.QApplication.instance() is None:
+        return
+    from solvcon import pilot
+    mgr = pilot.RManager.instance
+    mgr.set_theme("system")
+    mgr.set_look("curated")
 
 
 def pytest_unconfigure(config):
