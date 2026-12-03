@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
+#include <utility>
 
 #include <solvcon/pilot/common/cursor.hpp>
 #include <solvcon/pilot/theme/RThemeManager.hpp>
@@ -19,7 +21,9 @@
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPen>
+#include <QPixmap>
 #include <QPolygonF>
 #include <QRectF>
 #include <QResizeEvent>
@@ -53,6 +57,79 @@ constexpr double PICK_TOLERANCE_PX = 5.0;
 constexpr double ROTATE_HANDLE_GAP_PX = 16.0;
 constexpr double ROTATE_HANDLE_RADIUS_PX = 5.0;
 constexpr double ROTATE_HANDLE_HIT_PX = 9.0;
+
+// How far outside a corner of the selection box the pointer still rotates the
+// shape, in screen pixels.
+constexpr double ROTATE_CORNER_ZONE_PX = 20.0;
+
+// The rotate cursor is redrawn only when the pointer's direction from the
+// pivot turns by more than this, in radians.
+constexpr double ROTATE_CURSOR_STEP = 0.05;
+
+/**
+ * A curved double arrow, the cursor that says a drag rotates the shape. The
+ * arrow bows away from the pivot along @p angle, the screen direction (y down)
+ * from the pivot to the pointer, so it hugs the corner it sits over.
+ */
+QCursor rotate_cursor(double angle, qreal dpr)
+{
+    constexpr int SIZE = 32;
+    constexpr double HALF = SIZE / 2.0;
+    QPixmap pixmap(static_cast<int>(std::ceil(SIZE * dpr)), static_cast<int>(std::ceil(SIZE * dpr)));
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+
+    // An arc of 100 degrees about a center behind the hotspot, bowing toward
+    // +x; the painter turns it to face `angle`.
+    constexpr double RADIUS = 11.0;
+    constexpr double SPAN = 50.0 * std::numbers::pi / 180.0;
+    constexpr int NSTEP = 16;
+    auto arc = [](double t)
+    { return QPointF(RADIUS * std::cos(t) - RADIUS + 3.0, RADIUS * std::sin(t)); };
+    QPainterPath path;
+    for (int i = 0; i <= NSTEP; ++i)
+    {
+        QPointF const p = arc(-SPAN + 2.0 * SPAN * i / NSTEP);
+        if (i == 0)
+        {
+            path.moveTo(p);
+        }
+        else
+        {
+            path.lineTo(p);
+        }
+    }
+    // Arrowheads at both ends, along the arc's tangent.
+    auto head = [&](double t, double sign)
+    {
+        QPointF const end = arc(t);
+        QPointF const dir(-std::sin(t) * sign, std::cos(t) * sign);
+        QPointF const normal(-dir.y(), dir.x());
+        QPolygonF tri;
+        tri << end + dir * 3.5 << end - dir * 2.0 + normal * 3.5 << end - dir * 2.0 - normal * 3.5;
+        return tri;
+    };
+    QPolygonF const head0 = head(-SPAN, -1.0);
+    QPolygonF const head1 = head(SPAN, 1.0);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.translate(HALF, HALF);
+    painter.rotate(angle * 180.0 / std::numbers::pi);
+    // A white halo first so the black arrow reads on any fill.
+    for (auto const & [color, width] : {std::pair{QColor(Qt::white), 4.0}, std::pair{QColor(Qt::black), 1.6}})
+    {
+        QPen pen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(path);
+        painter.setBrush(color);
+        painter.drawPolygon(head0);
+        painter.drawPolygon(head1);
+    }
+    painter.end();
+    return QCursor(pixmap, static_cast<int>(HALF), static_cast<int>(HALF));
+}
 
 // Node-edit marker sizes in cosmetic screen pixels: the half-width of a node
 // square, the radius of a handle knob, and how far from a node or knob a press
@@ -91,6 +168,8 @@ R2DWidget::R2DWidget(QWidget * parent, Qt::WindowFlags f)
 {
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent, true);
+    // Hovering near a corner of the selection shows the rotate cursor.
+    setMouseTracking(true);
     // Defer centering to the first resizeEvent, when geometry is real.
 }
 
@@ -133,6 +212,7 @@ void R2DWidget::setDrawTool(std::string const & name)
     m_editing = -1;
     clearNodeSelection();
     m_drag = EditDrag::None;
+    m_rotate_hover = false;
     // A crosshair signals draw mode; the select tool keeps the default arrow.
     if (m_tool->can_draw_shape())
     {
@@ -711,7 +791,47 @@ bool R2DWidget::isOnRotateHandle(QPointF const & screen_pos) const
         return false;
     }
     QPointF const d = screen_pos - rotateHandlePos();
-    return std::hypot(d.x(), d.y()) <= ROTATE_HANDLE_HIT_PX;
+    if (std::hypot(d.x(), d.y()) <= ROTATE_HANDLE_HIT_PX)
+    {
+        return true;
+    }
+    // Just outside any corner of the box rotates too; inside it moves.
+    OrientedBoundBox3dFp64 const obb = m_world->shape_obb(m_selected);
+    QPolygonF box;
+    bool near_corner = false;
+    for (size_t i = 0; i < OrientedBoundBox3dFp64::NCORNER; ++i)
+    {
+        QPointF const corner = m_view.screen_from_world(obb.corner(i)).asQPointF();
+        box << corner;
+        near_corner = near_corner || std::hypot(screen_pos.x() - corner.x(), screen_pos.y() - corner.y()) <= ROTATE_CORNER_ZONE_PX;
+    }
+    return near_corner && !box.containsPoint(screen_pos, Qt::OddEvenFill);
+}
+
+void R2DWidget::showRotateCursor(QPointF const & screen_pos)
+{
+    QPointF const center = m_view.screen_from_world(selectionCenterWorld()).asQPointF();
+    double const angle = std::atan2(screen_pos.y() - center.y(), screen_pos.x() - center.x());
+    if (m_rotate_hover && std::fabs(std::remainder(angle - m_rotate_cursor_angle, 2.0 * std::numbers::pi)) < ROTATE_CURSOR_STEP)
+    {
+        return;
+    }
+    setCursor(rotate_cursor(angle, devicePixelRatioF()));
+    m_rotate_cursor_angle = angle;
+    m_rotate_hover = true;
+}
+
+void R2DWidget::updateHoverCursor(QPointF const & screen_pos)
+{
+    if (!m_tool->can_draw_shape() && isOnRotateHandle(screen_pos))
+    {
+        showRotateCursor(screen_pos);
+    }
+    else if (m_rotate_hover)
+    {
+        m_rotate_hover = false;
+        unsetCursor();
+    }
 }
 
 void R2DWidget::finishEdit()
@@ -730,6 +850,7 @@ void R2DWidget::endEditDrag()
     }
     finishEdit();
     m_drag = EditDrag::None;
+    m_rotate_hover = false;
     unsetCursor();
 }
 
@@ -795,6 +916,7 @@ void R2DWidget::mousePressEvent(QMouseEvent * event)
             // Bracket the rotate gesture so its incremental steps undo as one.
             m_world->begin_operation();
             m_drag = EditDrag::Rotate;
+            showRotateCursor(pos);
             event->accept();
             return;
         }
@@ -864,6 +986,7 @@ void R2DWidget::mouseMoveEvent(QMouseEvent * event)
         if (m_world && m_world->shape_is_live(m_selected))
         {
             m_world->rotate_shape(m_selected, angle - m_rotate_last_angle, m_rotate_center.x(), m_rotate_center.y());
+            showRotateCursor(pos);
         }
         m_rotate_last_angle = angle;
         update();
@@ -880,7 +1003,21 @@ void R2DWidget::mouseMoveEvent(QMouseEvent * event)
         event->accept();
         return;
     }
+    if (m_drag == EditDrag::None)
+    {
+        updateHoverCursor(pos);
+    }
     QWidget::mouseMoveEvent(event);
+}
+
+void R2DWidget::leaveEvent(QEvent * event)
+{
+    if (m_rotate_hover && m_drag == EditDrag::None)
+    {
+        m_rotate_hover = false;
+        unsetCursor();
+    }
+    QWidget::leaveEvent(event);
 }
 
 void R2DWidget::mouseReleaseEvent(QMouseEvent * event)

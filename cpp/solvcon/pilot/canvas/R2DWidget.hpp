@@ -176,6 +176,7 @@ protected:
     void mouseMoveEvent(QMouseEvent * event) override;
     void mouseReleaseEvent(QMouseEvent * event) override;
     void mouseDoubleClickEvent(QMouseEvent * event) override;
+    void leaveEvent(QEvent * event) override;
     void keyPressEvent(QKeyEvent * event) override;
     void resizeEvent(QResizeEvent * event) override;
 
@@ -266,8 +267,17 @@ private:
      */
     Point3dFp64 selectionCenterWorld() const;
 
-    /// True when `screen_pos` lands on the selection's rotate handle.
+    /**
+     * True when a press at `screen_pos` rotates the selection: on its rotate
+     * handle, or just outside a corner of its box.
+     */
     bool isOnRotateHandle(QPointF const & screen_pos) const;
+
+    /// Show the rotate cursor, turned to face out from the pivot toward `screen_pos`.
+    void showRotateCursor(QPointF const & screen_pos);
+
+    /// Show the rotate cursor while the pointer hovers where a press rotates, and drop it after.
+    void updateHoverCursor(QPointF const & screen_pos);
 
     /**
      * Close the world's compound operation that brackets a move, rotate,
@@ -321,6 +331,8 @@ private:
     Point3dFp64 m_move_last{0.0, 0.0}; ///< Previous pointer, world coordinates (Move, Node, Handle).
     Point3dFp64 m_rotate_center{0.0, 0.0}; ///< Rotation pivot, world coordinates (Rotate).
     double m_rotate_last_angle = 0.0; ///< Previous pointer angle about pivot.
+    bool m_rotate_hover = false; ///< Whether the rotate cursor is shown.
+    double m_rotate_cursor_angle = 0.0; ///< Screen angle the shown rotate cursor faces, radians.
 
 }; /* end class R2DWidget */
 

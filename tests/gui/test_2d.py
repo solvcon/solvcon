@@ -45,6 +45,8 @@ def _send_mouse(widget, kind, x, y, modifiers=None):
                   QtCore.Qt.LeftButton, QtCore.Qt.LeftButton),
         'move': (QtCore.QEvent.Type.MouseMove,
                  QtCore.Qt.NoButton, QtCore.Qt.LeftButton),
+        'hover': (QtCore.QEvent.Type.MouseMove,
+                  QtCore.Qt.NoButton, QtCore.Qt.NoButton),
         'release': (QtCore.QEvent.Type.MouseButtonRelease,
                     QtCore.Qt.LeftButton, QtCore.Qt.NoButton),
         'dblclick': (QtCore.QEvent.Type.MouseButtonDblClick,
@@ -147,6 +149,51 @@ class R2DWidgetSelectToolTC(unittest.TestCase):
         # Switching tools drops the selection.
         self.widget.setDrawTool("circle")
         self.assertEqual(self.widget.selectedShape, -1)
+
+    # The rectangle's box on screen spans x 60 to 140 and y 80 to 120.
+    OUTSIDE_CORNERS = ((52, 72), (148, 72), (148, 128), (52, 128))
+
+    def test_hovering_just_outside_a_corner_shows_the_rotate_cursor(self):
+        from PySide6 import QtCore
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        for x, y in self.OUTSIDE_CORNERS:
+            _send_mouse(self.target, 'hover', x, y)
+            self.assertEqual(self.target.cursor().shape(),
+                             QtCore.Qt.BitmapCursor, (x, y))
+        # Inside the box a press moves the shape, and far off it pans, so
+        # neither shows the rotate cursor.
+        for x, y in ((135, 115), (200, 200)):
+            _send_mouse(self.target, 'hover', x, y)
+            self.assertEqual(self.target.cursor().shape(),
+                             QtCore.Qt.ArrowCursor, (x, y))
+
+    def test_a_drag_from_outside_any_corner_rotates_as_one_step(self):
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        before = [(c.x, c.y) for c in self.world.shape_obb(self.sid).corners()]
+        x, y = self.OUTSIDE_CORNERS[2]
+        _send_mouse(self.target, 'press', x, y)
+        _send_mouse(self.target, 'move', 100, 135)
+        _send_mouse(self.target, 'move', 60, 130)
+        _send_mouse(self.target, 'release', 60, 130)
+        # A rotation keeps the center and turns the box, where a move would
+        # have shifted every corner the same way.
+        obb = self.world.shape_obb(self.sid)
+        self.assertAlmostEqual(obb.center.x, 0.0)
+        self.assertAlmostEqual(obb.center.y, 0.0)
+        self.assertNotAlmostEqual(obb.corners()[0].x, before[0][0])
+        self.world.undo()
+        after = self.world.shape_obb(self.sid).corners()
+        for corner, (bx, by) in zip(after, before):
+            self.assertAlmostEqual(corner.x, bx)
+            self.assertAlmostEqual(corner.y, by)
+
+    def test_a_draw_tool_shows_no_rotate_cursor(self):
+        from PySide6 import QtCore
+        self.widget.setDrawTool("circle")
+        _send_mouse(self.target, 'hover', *self.OUTSIDE_CORNERS[0])
+        self.assertEqual(self.target.cursor().shape(), QtCore.Qt.CrossCursor)
 
 
 class NodeEditTB:
