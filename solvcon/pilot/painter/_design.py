@@ -11,6 +11,7 @@ from PySide6 import QtCore, QtWidgets
 
 from .._style import PaletteStyled, Shades
 from . import _icons
+from ._appearance import AppearanceEditor
 from ._sections import Placeholder
 from ._style import Parts, Rules
 
@@ -154,10 +155,11 @@ class DesignPage(PaletteStyled):
 
     #: The greyed-out sections, as ``(title, what the section waits for)``.
     PLACEHOLDERS = (
-        ("Stroke", "per-shape stroke style"),
-        ("Fill", "per-shape fill color"),
         ("Grid & snap", "grid and snap options"),
     )
+
+    #: What the Stroke and Fill sections edit while nothing is selected.
+    DEFAULT_TARGET = "New shapes"
 
     #: The header text while nothing is selected.
     EMPTY_TEXT = "Nothing selected"
@@ -224,6 +226,11 @@ class DesignPage(PaletteStyled):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self._build_selection())
+        self.appearance = AppearanceEditor(self)
+        self.appearance.changed.connect(self._on_style_changed)
+        for section in (self.appearance.stroke, self.appearance.fill):
+            layout.addWidget(Parts.rule(QtWidgets.QFrame.HLine))
+            layout.addWidget(section)
         for title, waits_for in self.PLACEHOLDERS:
             layout.addWidget(Parts.rule(QtWidgets.QFrame.HLine))
             layout.addWidget(self._add_placeholder(title, waits_for))
@@ -287,12 +294,17 @@ class DesignPage(PaletteStyled):
         shows. A world-wide fingerprint would cost a full serialization every
         tick and still miss a plain selection click, which moves no geometry.
         """
-        _widget, world, shape = self._selection()
+        widget, world, shape = self._selection()
         if world is None:
-            return None
+            # The default style of the canvas's world still shows.
+            world = None if widget is None else widget.world
+            if world is None:
+                return None
+            return (-1, tuple(sorted(world.default_shape_style().items())))
         return (shape, world.shape_type_of(shape),
                 tuple((corner.x, corner.y)
-                      for corner in world.shape_obb(shape).corners()))
+                      for corner in world.shape_obb(shape).corners()),
+                tuple(sorted(world.shape_style(shape).items())))
 
     def _selection(self):
         """The active canvas, its world, and its live selection.
@@ -309,6 +321,7 @@ class DesignPage(PaletteStyled):
         return widget, world, widget.selectedShape
 
     def _render(self):
+        self._render_appearance()
         _widget, world, shape = self._selection()
         if world is None:
             self._icon_name = None
@@ -340,6 +353,37 @@ class DesignPage(PaletteStyled):
             self._ICON_PX, self.devicePixelRatioF()))
         self._icon.setVisible(True)
 
+    def _render_appearance(self):
+        """Show the selection's style, or the one new shapes start with."""
+        widget, world, shape = self._selection()
+        if world is not None:
+            self.appearance.show_style(world.shape_style(shape),
+                                       f"Selected: shape {shape}")
+            return
+        world = None if widget is None else widget.world
+        if world is None:
+            self.appearance.show_style(None)
+        else:
+            self.appearance.show_style(world.default_shape_style(),
+                                       self.DEFAULT_TARGET)
+
+    def _on_style_changed(self, style):
+        """Write ``style`` to the selection, or to what new shapes get."""
+        widget, world, shape = self._selection()
+        if world is None:
+            world = None if widget is None else widget.world
+            if world is None:
+                return
+            world.set_default_shape_style(**style)
+        else:
+            world.begin_operation()
+            try:
+                world.set_shape_style(shape, **style)
+            finally:
+                world.end_operation()
+            widget.requestRepaint()
+        self.refresh()
+
     def _on_committed(self, axis, value):
         """Move the selection so its center reads ``value`` on ``axis``."""
         widget, world, shape = self._selection()
@@ -369,7 +413,8 @@ class DesignPage(PaletteStyled):
     def _apply_style(self):
         """Color the header, the badge, and the fields from the palette."""
         self.setStyleSheet(
-            Rules.sheet(self, "name", "axis", "badge", "box", "editor"))
+            Rules.sheet(self, "name", "axis", "badge", "box", "editor",
+                        "action", "chip", "swatch"))
         self._show_icon()
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

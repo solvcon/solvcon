@@ -199,9 +199,68 @@ class PainterDesignPageTC(unittest.TestCase):
         self.assertEqual(self._header(),
                          _design.DesignPage.EMPTY_TEXT)
 
+    def test_stroke_and_fill_show_the_selection_style(self):
+        self.world.set_shape_style(self.sid, stroke_color=0x3D2B1FFF,
+                                   stroke_width=4.5, fill_color=0xFFFFFFFF,
+                                   dash="dot")
+        self._select(self.sid)
+        editor = self.page.appearance
+        self.assertTrue(editor.stroke.isEnabled())
+        self.assertEqual(editor.style(), self.world.shape_style(self.sid))
+        self.assertEqual(editor.target.text(), f"Selected: shape {self.sid}")
+
+    def test_an_edit_styles_the_selection_as_one_undo_step(self):
+        self._select(self.sid)
+        editor = self.page.appearance
+        editor.set_width("3")
+        editor.fill_color.pick(0x112233FF)
+        style = self.world.shape_style(self.sid)
+        self.assertEqual(style["stroke_width"], 3.0)
+        self.assertEqual(style["fill_color"], 0x112233FF)
+        self.assertGreater(self.canvas.repaints, 0)
+        self.world.undo()
+        self.assertEqual(self.world.shape_style(self.sid)["fill_color"], 0)
+        self.assertEqual(self.world.shape_style(self.sid)["stroke_width"],
+                         3.0)
+
+    def test_with_nothing_selected_the_edit_sets_new_shapes(self):
+        editor = self.page.appearance
+        self.assertEqual(editor.target.text(),
+                         _design.DesignPage.DEFAULT_TARGET)
+        editor.set_dash("dash")
+        self.assertEqual(self.world.default_shape_style()["dash"], "dash")
+        self.assertEqual(self.world.shape_style(self.sid)["dash"], "solid")
+        sid = self.world.add_line(0, 0, 1, 1)
+        self.assertEqual(self.world.shape_style(sid)["dash"], "dash")
+
+    def test_a_bad_width_is_dropped(self):
+        self._select(self.sid)
+        editor = self.page.appearance
+        for text in ("wide", "-1", "nan", "99"):
+            with self.subTest(text=text):
+                editor.set_width(text)
+                self.assertEqual(
+                    self.world.shape_style(self.sid)["stroke_width"], 0.0)
+                self.assertEqual(editor.width_edit.text(), "")
+
+    def test_the_fill_chips_turn_the_fill_on_and_off(self):
+        self._select(self.sid)
+        editor = self.page.appearance
+        editor.filled.click()
+        self.assertEqual(self.world.shape_style(self.sid)["fill_color"],
+                         0xFFFFFFFF)
+        editor.no_fill.click()
+        self.assertEqual(self.world.shape_style(self.sid)["fill_color"], 0)
+
+    def test_without_a_canvas_the_style_sections_are_disabled(self):
+        self.canvas = None
+        self.page.refresh()
+        self.assertFalse(self.page.appearance.stroke.isEnabled())
+        self.assertFalse(self.page.appearance.fill.isEnabled())
+
     def test_sections_the_model_cannot_fill_are_greyed_out(self):
         self.assertEqual(list(self.page.placeholders),
-                         ["Stroke", "Fill", "Grid & snap", "Layers"])
+                         ["Grid & snap", "Layers"])
         for title, section in self.page.placeholders.items():
             with self.subTest(title=title):
                 self.assertFalse(section.isEnabled())

@@ -589,7 +589,7 @@ class PainterToolboxTC(unittest.TestCase):
         # The shape tools, paired with the shape type each one commits.
         shapes = [("line", "line"), ("triangle", "triangle"),
                   ("rectangle", "rectangle"), ("ellipse", "ellipse"),
-                  ("circle", "circle")]
+                  ("circle", "circle"), ("curve", "bezier")]
         for index, (tool, shape) in enumerate(shapes):
             self.mgr.setDrawTool(tool)
             _send_mouse(target, 'press', 40, 40)

@@ -1445,6 +1445,68 @@ class WorldMovePointsRetypeTC(unittest.TestCase):
                 (self.w.segment(i) for i in range(self.w.nsegment))]
 
 
+class WorldShapeStyleTC(unittest.TestCase):
+    """set_shape_style: how the canvas draws a shape, with undo."""
+
+    PLAIN = {"stroke_color": 0, "stroke_width": 0.0, "fill_color": 0,
+             "dash": "solid"}
+    INKED = {"stroke_color": 0x3D2B1FFF, "stroke_width": 4.5,
+             "fill_color": 0xFFFFFFFF, "dash": "dot"}
+
+    def setUp(self):
+        self.w = solvcon.WorldFp64()
+        self.sid = self.w.add_ellipse(0, 0, 2, 1)
+
+    def test_a_new_shape_has_the_plain_style(self):
+        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
+
+    def test_set_and_read_back(self):
+        self.w.set_shape_style(self.sid, **self.INKED)
+        self.assertEqual(self.w.shape_style(self.sid), self.INKED)
+
+    def test_undo_and_redo(self):
+        self.w.set_shape_style(self.sid, **self.INKED)
+        self.w.undo()
+        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
+        self.assertTrue(self.w.shape_is_live(self.sid))
+        self.w.redo()
+        self.assertEqual(self.w.shape_style(self.sid), self.INKED)
+
+    def test_edits_in_one_operation_undo_together(self):
+        self.w.begin_operation()
+        for width in (1.0, 2.0, 3.0):
+            self.w.set_shape_style(self.sid, stroke_width=width)
+        self.w.end_operation()
+        self.w.undo()
+        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
+
+    def test_an_unchanged_style_records_nothing(self):
+        self.w.set_shape_style(self.sid)
+        # The only undo step left is the creation of the ellipse.
+        self.w.undo()
+        self.assertFalse(self.w.shape_is_live(self.sid))
+
+    def test_a_style_moves_the_state_stamp(self):
+        before = self.w.state_stamp
+        self.w.set_shape_style(self.sid, fill_color=0xFF0000FF)
+        self.assertNotEqual(self.w.state_stamp, before)
+
+    def test_new_shapes_take_the_default_style(self):
+        self.w.set_default_shape_style(**self.INKED)
+        self.assertEqual(self.w.default_shape_style(), self.INKED)
+        sid = self.w.add_line(0, 0, 1, 1)
+        self.assertEqual(self.w.shape_style(sid), self.INKED)
+        # The shape made before keeps its own style.
+        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
+
+    def test_bad_arguments_raise(self):
+        with self.assertRaises(ValueError):
+            self.w.set_shape_style(self.sid, dash="wavy")
+        with self.assertRaises(ValueError):
+            self.w.set_shape_style(self.sid, stroke_width=-1.0)
+        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
+
+
 class WorldDescribeStateTC(unittest.TestCase):
     """describe_state(level="basic"): JSON serialization of visible state."""
 

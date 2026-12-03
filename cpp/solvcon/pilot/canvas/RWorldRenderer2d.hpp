@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <vector>
 
+#include <QPainterPath>
 #include <QPointF>
 #include <QRectF>
 
@@ -87,6 +88,10 @@ public:
 
 private:
     void paint(QPainter & painter) const;
+    /// Fill and stroke one live shape with its own style.
+    void paint_shape(QPainter & painter, int32_t shape_id) const;
+    /// The shape's outline in screen coordinates, its touching pieces joined.
+    QPainterPath shape_path(int32_t shape_id) const;
 
     void paint_overlay(QPainter & painter, int width, int height) const;
     void paint_shape_annotations(QPainter & painter, int width, int height, std::vector<QRectF> const & reserved) const;

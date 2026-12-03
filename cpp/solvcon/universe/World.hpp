@@ -249,6 +249,37 @@ struct RingEntry
 }; /* end struct RingEntry */
 
 /**
+ * Dash pattern of a shape's stroke.
+ *
+ * @ingroup group_geometry
+ */
+enum class StrokeDash : uint8_t
+{
+    SOLID = 0,
+    DASH = 1,
+    DOT = 2,
+}; /* end enum class StrokeDash */
+
+/**
+ * How a shape is drawn: its stroke and its fill. Colors are packed RGBA,
+ * 0xRRGGBBAA. A stroke color of 0 means the canvas theme color, a stroke
+ * width of 0 means the canvas default width, and a fill with zero alpha
+ * means no fill.
+ *
+ * @ingroup group_geometry
+ */
+struct ShapeStyle
+{
+    uint32_t stroke_rgba = 0;
+    float stroke_width = 0.0f; ///< In screen pixels.
+    uint32_t fill_rgba = 0;
+    StrokeDash dash = StrokeDash::SOLID;
+
+    bool has_fill() const { return (fill_rgba & 0xFFu) != 0; }
+    bool operator==(ShapeStyle const & other) const = default;
+}; /* end struct ShapeStyle */
+
+/**
  * Lightweight record mapping a shape ID to the segment and curve ranges
  * it owns in the world's pads. A shape may own segments only
  * (triangle, line, rectangle), curves only (ellipse, circle), or both.
@@ -268,6 +299,8 @@ struct ShapeRecord
 
     /// Oriented bounding box, kept in double whatever the world's value type.
     OrientedBoundBox3d<double> obb;
+
+    ShapeStyle style{}; ///< Stroke and fill the canvas draws the shape with.
 }; /* end struct ShapeRecord */
 
 /**
@@ -718,6 +751,21 @@ public:
 
     size_t nshape() const { return m_nshape; }
 
+    /**
+     * Number of shape ids handed out so far, live and DEAD alike. Live ids
+     * are below it, in creation order, which is also the drawing order.
+     */
+    size_t shape_slot_count() const { return m_shape_registry.size(); }
+
+    ShapeStyle const & shape_style(int32_t shape_id) const { return find_shape_or_throw(shape_id).style; }
+
+    /// Change how a shape is drawn. Records an undo step unless nothing changes.
+    void set_shape_style(int32_t shape_id, ShapeStyle const & style);
+
+    /// The style a newly added shape starts with.
+    ShapeStyle const & default_shape_style() const { return m_default_style; }
+    void set_default_shape_style(ShapeStyle const & style) { m_default_style = style; }
+
     uint64_t state_stamp() const { return m_state_stamp; }
 
     /**
@@ -769,6 +817,11 @@ public:
      * Includes bare curves (added via add_bezier) and live shape curves.
      */
     std::shared_ptr<curve_pad_type> collect_live_curves() const;
+
+    /// Segments that belong to no shape, such as those added by add_segment.
+    std::shared_ptr<segment_pad_type> collect_bare_segments() const;
+    /// Curves that belong to no shape, such as those added by add_bezier.
+    std::shared_ptr<curve_pad_type> collect_bare_curves() const;
 
     /**
      * Remove all geometry entities (points, segments, curves, shapes)
@@ -912,6 +965,7 @@ private:
     size_t m_nshape = 0; ///< Count of live (non-DEAD) shapes.
     uint64_t m_state_stamp = 0; ///< Moves on every change; see state_stamp().
     std::unique_ptr<rtree_type> m_rtree; ///< Spatial index for shapes for viewport query.
+    ShapeStyle m_default_style{}; ///< Style given to each new shape.
 
     /// The kind of an undoable shape change.
     enum class ShapeOp : uint8_t
@@ -921,6 +975,7 @@ private:
         TRANSLATE,
         ROTATE,
         MOVE_POINTS,
+        STYLE,
     }; /* end enum class ShapeOp */
 
     /// Record of a single shape change, for undo/redo.
@@ -939,6 +994,9 @@ private:
 
         // NOLINTNEXTLINE(readability-redundant-member-init)
         ShapePointRefPad refs{}; ///< Points a MOVE_POINTS moved.
+
+        ShapeStyle style_before{}; ///< Style a STYLE change replaced.
+        ShapeStyle style_after{}; ///< Style a STYLE change set.
     }; /* end struct ShapeOperationRecord */
 
     /// Translate a shape's geometry in place and reindex it.
@@ -999,7 +1057,7 @@ int32_t World<T>::register_shape(ShapeType type,
                                  uint8_t ring_ndim)
 {
     auto shape_id = static_cast<int32_t>(m_shape_registry.size());
-    m_shape_registry.push_back(ShapeRecord{type, segment_offset, segment_count, curve_offset, curve_count, ring_offset, ring_count, ring_ndim, {}}); // NOLINT(modernize-use-designated-initializers)
+    m_shape_registry.push_back(ShapeRecord{type, segment_offset, segment_count, curve_offset, curve_count, ring_offset, ring_count, ring_ndim, {}, m_default_style}); // NOLINT(modernize-use-designated-initializers)
     ++m_nshape;
     bbox_type const bb = compute_shape_bbox(m_shape_registry[shape_id]);
 
@@ -1494,6 +1552,20 @@ void World<T>::set_shape_type(ShapeRecord & rec, ShapeType type)
 }
 
 template <typename T>
+void World<T>::set_shape_style(int32_t shape_id, ShapeStyle const & style)
+{
+    ShapeRecord & rec = find_shape_or_throw(shape_id);
+    if (rec.style == style)
+    {
+        return;
+    }
+    ShapeStyle const before = rec.style;
+    rec.style = style;
+    mark_changed();
+    record_op({.op = ShapeOp::STYLE, .shape_id = shape_id, .style_before = before, .style_after = style});
+}
+
+template <typename T>
 T World<T>::point_segment_distance(T px, T py, T ax, T ay, T bx, T by)
 {
     T const dx = bx - ax;
@@ -1613,7 +1685,8 @@ bool World<T>::is_noop(ShapeOperationRecord const & rec)
         return false;
     }
     return ((rec.op == ShapeOp::TRANSLATE || rec.op == ShapeOp::MOVE_POINTS) && rec.dx == value_type(0) && rec.dy == value_type(0)) ||
-           (rec.op == ShapeOp::ROTATE && rec.angle == value_type(0));
+           (rec.op == ShapeOp::ROTATE && rec.angle == value_type(0)) ||
+           (rec.op == ShapeOp::STYLE && rec.style_before == rec.style_after);
 }
 
 template <typename T>
@@ -1643,6 +1716,7 @@ void World<T>::record_op(ShapeOperationRecord const & rec)
             m_open_operation.dx += rec.dx;
             m_open_operation.dy += rec.dy;
             m_open_operation.angle += rec.angle;
+            m_open_operation.style_after = rec.style_after;
         }
         else
         {
@@ -1680,6 +1754,10 @@ void World<T>::undo_record(ShapeOperationRecord const & rec)
         }
         translate_points(rec.shape_id, rec.refs, -rec.dx, -rec.dy);
         break;
+    case ShapeOp::STYLE:
+        m_shape_registry[static_cast<size_t>(rec.shape_id)].style = rec.style_before;
+        mark_changed();
+        break;
     }
 }
 
@@ -1698,6 +1776,10 @@ void World<T>::redo_record(ShapeOperationRecord const & rec)
             set_shape_type(m_shape_registry[static_cast<size_t>(rec.shape_id)], rec.retype);
         }
         translate_points(rec.shape_id, rec.refs, rec.dx, rec.dy);
+        break;
+    case ShapeOp::STYLE:
+        m_shape_registry[static_cast<size_t>(rec.shape_id)].style = rec.style_after;
+        mark_changed();
         break;
     }
 }
@@ -1825,6 +1907,50 @@ std::shared_ptr<typename World<T>::curve_pad_type> World<T>::collect_live_curves
         if (!dead[i])
         {
             // includes both bare curves and curves of live shapes
+            result->append(m_curves->get(i));
+        }
+    }
+    return result;
+}
+
+template <typename T>
+std::shared_ptr<typename World<T>::segment_pad_type> World<T>::collect_bare_segments() const
+{
+    small_vector<bool> owned(m_segments->size(), false);
+    for (auto const & rec : m_shape_registry)
+    {
+        for (size_t i = 0; i < rec.segment_count; ++i)
+        {
+            owned[rec.segment_offset + i] = true;
+        }
+    }
+    auto result = segment_pad_type::construct(/* ndim */ 3);
+    for (size_t i = 0; i < m_segments->size(); ++i)
+    {
+        if (!owned[i])
+        {
+            result->append(m_segments->get(i));
+        }
+    }
+    return result;
+}
+
+template <typename T>
+std::shared_ptr<typename World<T>::curve_pad_type> World<T>::collect_bare_curves() const
+{
+    small_vector<bool> owned(m_curves->size(), false);
+    for (auto const & rec : m_shape_registry)
+    {
+        for (size_t i = 0; i < rec.curve_count; ++i)
+        {
+            owned[rec.curve_offset + i] = true;
+        }
+    }
+    auto result = curve_pad_type::construct(/* ndim */ 3);
+    for (size_t i = 0; i < m_curves->size(); ++i)
+    {
+        if (!owned[i])
+        {
             result->append(m_curves->get(i));
         }
     }
