@@ -223,6 +223,18 @@ class PainterDesignPageTC(unittest.TestCase):
         self.assertEqual(self.world.shape_style(self.sid)["stroke_width"],
                          3.0)
 
+    def test_a_color_with_the_top_bit_set_reaches_the_selection(self):
+        # 0xRRGGBBAA with a red of 0x80 or more overflows a signed 32-bit
+        # signal argument, which dropped such a pick before it reached the
+        # shape.
+        self._select(self.sid)
+        editor = self.page.appearance
+        editor.stroke_color.pick(0xFF0000FF)
+        editor.fill_color.pick(0x80FF00FF)
+        style = self.world.shape_style(self.sid)
+        self.assertEqual(style["stroke_color"], 0xFF0000FF)
+        self.assertEqual(style["fill_color"], 0x80FF00FF)
+
     def test_with_nothing_selected_the_edit_sets_new_shapes(self):
         editor = self.page.appearance
         self.assertEqual(editor.target.text(),

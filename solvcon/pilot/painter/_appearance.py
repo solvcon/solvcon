@@ -51,8 +51,10 @@ def qcolor_from_rgba(value):
 class _Swatch(QtWidgets.QToolButton):
     """A button showing a color; a click asks for a new one."""
 
-    #: The color the user picked, as 0xRRGGBBAA.
-    picked = QtCore.Signal(int)
+    #: The color the user picked, as 0xRRGGBBAA. ``object``, not ``int``: Qt
+    #: carries an ``int`` as signed 32 bits, which a red of 0x80 or more
+    #: overflows.
+    picked = QtCore.Signal(object)
 
     _SIZE = 24
     _INSET = 6
