@@ -2,16 +2,16 @@
 # BSD 3-Clause License, see COPYING
 
 
-"""The 3D domain view of the reflection app, hosted in a plain
-widget."""
+"""A 3D domain view hosted in a plain widget, for an app window to lay
+out beside its other parts."""
 
 import shiboken6
 
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
-from ... import pilot
-from ...pilot import visual
+from .. import _pilot_core
+from . import _viewer
 
 __all__ = [
     'DomainView',
@@ -39,7 +39,7 @@ def build_view():
     """
     before = _handles()
     try:
-        view = pilot.RDomainWidget()
+        view = _pilot_core.RDomainWidget()
     except (AttributeError, RuntimeError):
         return None, None
     found = [widget for address, widget in _handles().items()
@@ -116,19 +116,9 @@ class DomainView(QWidget):
     """A plain host of one 3D domain view, or of a muted note where the
     pilot cannot build one.
 
-    The pilot builds a domain view into an MDI sub-window of its own
-    (``RManager.add3DWidget``), which would make the figure a second
-    window.  This widget builds the view without one and lays it into its
-    own layout, so the view sits in the figure beside the color bar and
-    under the profile.  The view is a ``QRhiWidget``, which composites only
-    inside a plain container, never as the direct child of a sub-window;
-    this widget is that container, as the plain host ``add3DWidget`` makes
-    is.
-
-    The inspector finds the view by searching the active sub-window for an
-    ``RDomainWidget`` at any depth, so the view keeps reporting its mesh
-    from in here.  The widget is a fold-back candidate for an ``RManager``
-    call that builds a hosted view without a sub-window.
+    The view sits in the layout of the host instead of a sub-window of its
+    own, and fires :attr:`hovered`, :attr:`left`, and :attr:`clicked` for
+    the cursor over it.
 
     :ivar view: The pybind11 handle of the view, or None.
     :ivar widget: The PySide handle of the view in the layout, or None.
@@ -156,8 +146,13 @@ class DomainView(QWidget):
 
     def __init__(self, parent=None, mgr=None):
         super().__init__(parent)
+        # RManager.add3DWidget would give the view a sub-window of its own.
+        # The view is a QRhiWidget, which composites only inside a plain
+        # container, so this widget is that container.  The inspector still
+        # finds the view by searching the active sub-window for an
+        # RDomainWidget at any depth.
         if mgr is None:
-            mgr = pilot.RManager.instance
+            mgr = _pilot_core.RManager.instance
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -166,7 +161,7 @@ class DomainView(QWidget):
         self.available = self.view is not None
         #: The :class:`~solvcon.pilot.visual.DomainViewer` that draws into the
         #: view; without a view it draws nothing.
-        self.viewer = visual.DomainViewer(mgr, view=self.view)
+        self.viewer = _viewer.DomainViewer(mgr, view=self.view)
         if not self.available:
             note = QLabel(self.UNAVAILABLE)
             note.setObjectName("caption")

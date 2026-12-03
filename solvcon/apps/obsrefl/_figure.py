@@ -15,7 +15,6 @@ from ... import pilot
 from ...pilot import panel
 from ...pilot import visual
 
-from . import _domainview
 from . import _profile
 
 __all__ = [
@@ -63,8 +62,8 @@ class ReflectionFigure(pilot.PaletteStyle, QWidget):
         #: cursor, or None.
         self.probe_target = None
 
-        #: The :class:`~._domainview.DomainView`.
-        self.domain = _domainview.DomainView(mgr=mgr)
+        #: The :class:`~solvcon.pilot.visual.DomainView`.
+        self.domain = visual.DomainView(mgr=mgr)
         #: The :class:`~solvcon.pilot.visual.ColorBar` beside it.
         self.bar = visual.ColorBar(vertical=True, themed=True, label="")
         #: The :class:`~._profile.ProfilePlot` under it.

@@ -2,8 +2,8 @@
 # BSD 3-Clause License, see COPYING
 
 
-"""The 3D domain view of the reflection app, hosted in a plain widget
-rather than in a sub-window of its own.
+"""The 3D domain view hosted in a plain widget rather than in a
+sub-window of its own.
 
 The inspector reads the view through the active MDI sub-window, so these
 run in the window lane.  That the view draws is checked through the figure
@@ -19,7 +19,7 @@ try:
     from solvcon import pilot
     if pilot.enable:
         from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout
-        from solvcon.apps.obsrefl import _domainview
+        from solvcon.pilot import visual
 except ImportError:
     pilot = None
 
@@ -60,7 +60,7 @@ class DomainViewTC(unittest.TestCase):
         host = QWidget()
         layout = QVBoxLayout(host)
         layout.setContentsMargins(0, 0, 0, 0)
-        view = _domainview.DomainView(mgr=self.mgr)
+        view = visual.DomainView(mgr=self.mgr)
         layout.addWidget(view)
         self.addCleanup(testing.dispose_widget, host)
         return host, view
