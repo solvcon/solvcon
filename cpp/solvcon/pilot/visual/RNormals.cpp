@@ -18,7 +18,7 @@ namespace
 {
 
 // A saturated green, distinct from the black wireframe, the white background,
-// and the orange feature-edge overlay.
+// and the slate feature-edge overlay.
 constexpr float NORMAL_COLOR[3] = {0.15f, 0.65f, 0.20f};
 
 // Arrow shaft length as a fraction of the mesh diagonal, plus the head size as

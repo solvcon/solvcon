@@ -2278,6 +2278,7 @@ void RDomainWidget::render(QRhiCommandBuffer * cb)
     {
         drawable->prepare(m_rhi, rpdesc, sampleCount(), batch);
         drawable->setLightDir(light_dir);
+        drawable->setViewport(pixel_size, static_cast<float>(devicePixelRatio()));
         drawable->updateUniform(batch, view_proj);
     }
 

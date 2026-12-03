@@ -19,6 +19,7 @@
 #include <rhi/qrhi.h>
 
 #include <QMatrix4x4>
+#include <QSize>
 #include <QVector3D>
 #include <QVector4D>
 
@@ -73,6 +74,15 @@ public:
     /// ignored by the others. The widget refreshes it as the camera moves.
     void setLightDir(QVector3D const & dir) { m_light_dir = dir; }
 
+    /// The size of the render target in pixels and its pixels per logical
+    /// pixel, read by a drawable sized on screen and ignored by the others.
+    /// The widget refreshes them every frame.
+    void setViewport(QSize const & pixel_size, float device_pixel_ratio)
+    {
+        m_viewport = pixel_size;
+        m_device_pixel_ratio = device_pixel_ratio;
+    }
+
     /// Set the drawable opacity, a [0, 1] multiplier on the color alpha.
     /// 1 is fully opaque, 0 fully transparent. Clamped to the range.
     void setOpacity(float opacity)
@@ -122,11 +132,18 @@ protected:
     /// m_vertex_count / m_index_count. Called once from prepare().
     virtual void createGeometry(QRhi * rhi, QRhiResourceUpdateBatch * batch) = 0;
 
+    /// The last vec4 of the shared uniform block: the light direction by
+    /// default, for the lit material.
+    virtual QVector4D auxUniform() const { return QVector4D(m_light_dir, 0.0f); }
+
     /// Constant and slope-scaled depth bias for this drawable's pipeline. A
     /// filled surface returns a positive bias so a coplanar wireframe or point
     /// cloud drawn over it is not lost to the depth test; the default is none.
     virtual int depthBias() const { return 0; }
     virtual float slopeScaledDepthBias() const { return 0.0f; }
+    /// Whether this drawable writes the depth it draws at. An overlay that
+    /// only tests against the depth leaves it for what is drawn after it.
+    virtual bool depthWrite() const { return true; }
 
     /// Create and append shader resources past the shared uniform block
     /// (e.g. a sampled texture). Called from prepare(); adds nothing by
@@ -138,6 +155,8 @@ protected:
 
     QVector4D m_color{1.0f, 1.0f, 1.0f, 1.0f};
     QVector3D m_light_dir{0.0f, 0.0f, 1.0f};
+    QSize m_viewport; ///< Render target size in pixels.
+    float m_device_pixel_ratio = 1.0f; ///< Pixels per logical pixel.
     QMatrix4x4 m_model; ///< Per-object model transform (identity by default).
     std::string m_name; ///< Optional name for the scene registry.
     float m_opacity = 1.0f;

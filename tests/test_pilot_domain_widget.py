@@ -158,13 +158,12 @@ def _count_reddish(image):
     return int(mask.sum())
 
 
-def _count_orange(image):
-    """Count strongly orange pixels (the feature-edge overlay color); the
-    white background, black wireframe, and saturated-red boundary highlight
-    all fail the mid-green band."""
-    array = _rgb_array(image)
-    mask = ((array[:, :, 0] > 180) & (array[:, :, 1] > 70)
-            & (array[:, :, 1] < 170) & (array[:, :, 2] < 90))
+def _count_slate(image):
+    """Count dark slate pixels (the feature-edge overlay color); the white
+    background is too light, and the black hairline wireframe too dark."""
+    array = _rgb_array(image).astype(int)
+    low, high = array.min(axis=2), array.max(axis=2)
+    mask = (low > 35) & (high < 100) & (high - low < 25)
     return int(mask.sum())
 
 
@@ -846,19 +845,19 @@ class RDomainWidgetOverlayTC(unittest.TestCase):
         pilot.RManager.instance.setUp()
 
     def test_feature_edges_draw_and_hide(self):
-        """showFeatureEdges draws the bold orange boundary outline and hides
+        """showFeatureEdges draws the slate boundary outline and hides
         it again. Each state grabs a freshly configured widget so the
         offscreen capture is deterministic."""
         base_widget = pilot.RDomainWidget()
         base_widget.resize(320, 240)
         base_widget.updateMesh(_make_2d_mesh())
-        base = _count_orange(_grab_or_skip(base_widget))
+        base = _count_slate(_grab_or_skip(base_widget))
 
         shown_widget = pilot.RDomainWidget()
         shown_widget.resize(320, 240)
         shown_widget.updateMesh(_make_2d_mesh())
         shown_widget.showFeatureEdges(True)
-        shown = _count_orange(_grab_or_skip(shown_widget))
+        shown = _count_slate(_grab_or_skip(shown_widget))
         self.assertGreater(shown, base)
 
         hidden_widget = pilot.RDomainWidget()
@@ -866,7 +865,7 @@ class RDomainWidgetOverlayTC(unittest.TestCase):
         hidden_widget.updateMesh(_make_2d_mesh())
         hidden_widget.showFeatureEdges(True)
         hidden_widget.showFeatureEdges(False)
-        hidden = _count_orange(_grab_or_skip(hidden_widget))
+        hidden = _count_slate(_grab_or_skip(hidden_widget))
         self.assertLess(hidden, shown)
 
     def test_feature_edges_without_mesh_is_noop(self):
@@ -876,7 +875,7 @@ class RDomainWidgetOverlayTC(unittest.TestCase):
         widget.resize(160, 120)
         widget.showFeatureEdges(True)
         image = _grab_or_skip(widget)
-        self.assertLess(_count_orange(image), 5)
+        self.assertLess(_count_slate(image), 5)
 
     def test_normals_draw_and_hide(self):
         """showNormals draws green face-normal arrows and hides them again."""
