@@ -232,6 +232,14 @@ WrapWorld<T> & WrapWorld<T>::wrap_management()
             py::arg("cx"),
             py::arg("cy"))
         .def(
+            "scale_shape",
+            &wrapped_type::scale_shape,
+            py::arg("shape_id"),
+            py::arg("sx"),
+            py::arg("sy"),
+            py::arg("cx"),
+            py::arg("cy"))
+        .def(
             "move_shape_points",
             &wrapped_type::move_shape_points,
             py::arg("shape_id"),

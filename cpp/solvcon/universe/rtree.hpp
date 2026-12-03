@@ -252,6 +252,22 @@ public:
     }
 
     /**
+     * Scale by sx along the box's x axis and sy along its y axis, about the
+     * pivot (cx, cy). The factors must be positive, so the axis stays put.
+     */
+    void scale(value_type sx, value_type sy, value_type cx, value_type cy)
+    {
+        value_type const ox = m_cx - cx;
+        value_type const oy = m_cy - cy;
+        value_type const a = sx * (ox * m_ux + oy * m_uy);
+        value_type const b = sy * (-ox * m_uy + oy * m_ux);
+        m_cx = cx + a * m_ux - b * m_uy;
+        m_cy = cy + a * m_uy + b * m_ux;
+        m_hw *= sx;
+        m_hh *= sy;
+    }
+
+    /**
      * Fit the box to a point set, keeping its axis. `visit` is called once
      * with a callable `take(x, y)` and feeds it every point. A box fed no
      * points is left as it was.

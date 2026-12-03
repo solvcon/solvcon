@@ -273,11 +273,41 @@ private:
      */
     bool isOnRotateHandle(QPointF const & screen_pos) const;
 
-    /// Show the rotate cursor, turned to face out from the pivot toward `screen_pos`.
-    void showRotateCursor(QPointF const & screen_pos);
+    /// True while the select tool shows the box handles of a live selection.
+    bool hasHandles() const;
 
-    /// Show the rotate cursor while the pointer hovers where a press rotates, and drop it after.
+    /// The corners of the selection's oriented bounding box, on screen.
+    QPolygonF selectionBoxScreen() const;
+
+    /// The corner of the selection box whose scale handle `screen_pos` lands on, or -1.
+    int scaleCornerAt(QPointF const & screen_pos) const;
+
+    /// Screen direction, in radians (y down), from the selection's center to `screen_pos`.
+    double angleFromSelectionCenter(QPointF const & screen_pos) const;
+
+    /// What a handle cursor tells a drag will do.
+    enum class HandleCursor
+    {
+        None, ///< No handle cursor; the tool's own shows.
+        Rotate, ///< A curved double arrow.
+        Scale, ///< A straight double arrow.
+    };
+
+    /// Show the `kind` handle cursor, turned to face `angle` (screen radians).
+    void showHandleCursor(HandleCursor kind, double angle);
+
+    /// Put back the tool's own cursor if a handle cursor shows.
+    void dropHandleCursor();
+
+    /// Show the handle cursor for where a press at `screen_pos` would go, or drop it.
     void updateHoverCursor(QPointF const & screen_pos);
+
+    /**
+     * Scale the selection about the scale pivot so the dragged corner lands
+     * at world point (wx, wy), or as near as the box's sides allow. With
+     * `keep_ratio` both sides scale by the larger factor.
+     */
+    void scaleSelectionTo(double wx, double wy, bool keep_ratio);
 
     /**
      * Close the world's compound operation that brackets a move, rotate,
@@ -299,6 +329,7 @@ private:
         View, ///< Panning the view.
         Move, ///< Translating the selected shape.
         Rotate, ///< Rotating the selected shape about a fixed pivot.
+        Scale, ///< Scaling the selected shape from one corner of its box.
         Node, ///< Moving the selected nodes of the node-edit path.
         Handle, ///< Moving the selected handle of the node-edit path.
     };
@@ -331,8 +362,11 @@ private:
     Point3dFp64 m_move_last{0.0, 0.0}; ///< Previous pointer, world coordinates (Move, Node, Handle).
     Point3dFp64 m_rotate_center{0.0, 0.0}; ///< Rotation pivot, world coordinates (Rotate).
     double m_rotate_last_angle = 0.0; ///< Previous pointer angle about pivot.
-    bool m_rotate_hover = false; ///< Whether the rotate cursor is shown.
-    double m_rotate_cursor_angle = 0.0; ///< Screen angle the shown rotate cursor faces, radians.
+    int m_scale_corner = 0; ///< Box corner a Scale drag holds.
+    double m_scale_px = 0.0; ///< Scale pivot, the opposite corner, world coordinates (Scale).
+    double m_scale_py = 0.0;
+    HandleCursor m_handle_cursor = HandleCursor::None; ///< Handle cursor shown, if any.
+    double m_handle_cursor_angle = 0.0; ///< Screen angle the shown handle cursor faces, radians.
 
 }; /* end class R2DWidget */
 

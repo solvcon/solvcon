@@ -660,6 +660,16 @@ public:
     void rotate_shape(int32_t shape_id, value_type angle, value_type cx, value_type cy);
 
     /**
+     * Scale a shape by `sx` along the x axis of its oriented bounding box and
+     * `sy` along the box's y axis, about the pivot (cx, cy), so a turned
+     * shape stretches along its own sides. A CIRCLE or SQUARE scaled unevenly
+     * becomes an ELLIPSE or RECTANGLE; an undo restores the type.
+     *
+     * @throw std::invalid_argument if a factor is not finite and positive.
+     */
+    void scale_shape(int32_t shape_id, value_type sx, value_type sy, value_type cx, value_type cy);
+
+    /**
      * Move the given control points of a shape by (dx, dy), leaving the rest
      * in place. The oriented bounding box is refitted around the new geometry
      * and keeps its orientation. A RECTANGLE or SQUARE becomes a POLYGON, and
@@ -986,6 +996,7 @@ private:
         REMOVE,
         TRANSLATE,
         ROTATE,
+        SCALE,
         MOVE_POINTS,
         STYLE,
         REORDER,
@@ -997,13 +1008,15 @@ private:
         ShapeOp op = ShapeOp::CREATE;
         int32_t shape_id = -1;
         ShapeType type = ShapeType::DEAD; ///< Shape type to restore on undo or redo.
-        ShapeType retype = ShapeType::DEAD; ///< Type a MOVE_POINTS turned the shape into, or DEAD when it kept its type.
+        ShapeType retype = ShapeType::DEAD; ///< Type a MOVE_POINTS or SCALE turned the shape into, or DEAD when it kept its type.
 
         value_type dx = 0; ///< Net x of a TRANSLATE or MOVE_POINTS.
         value_type dy = 0; ///< Net y of a TRANSLATE or MOVE_POINTS.
         value_type angle = 0; ///< Net angle of a ROTATE, in radians.
-        value_type cx = 0; ///< Pivot x of a ROTATE.
-        value_type cy = 0; ///< Pivot y of a ROTATE.
+        value_type cx = 0; ///< Pivot x of a ROTATE or SCALE.
+        value_type cy = 0; ///< Pivot y of a ROTATE or SCALE.
+        value_type sx = 1; ///< Net factor of a SCALE along the box's x axis.
+        value_type sy = 1; ///< Net factor of a SCALE along the box's y axis.
 
         // NOLINTNEXTLINE(readability-redundant-member-init)
         ShapePointRefPad refs{}; ///< Points a MOVE_POINTS moved.
@@ -1019,6 +1032,8 @@ private:
     void apply_translate(int32_t shape_id, value_type dx, value_type dy);
     /// Rotate a shape's geometry about (cx, cy) and reindex it.
     void apply_rotate(int32_t shape_id, value_type angle, value_type cx, value_type cy);
+    /// Scale a shape's geometry along its box axes about (cx, cy) and reindex it.
+    void apply_scale(int32_t shape_id, value_type sx, value_type sy, value_type cx, value_type cy);
     /// Move some control points of a shape, refit its oriented box, and reindex it.
     void translate_points(int32_t shape_id, ShapePointRefPad const & refs, value_type dx, value_type dy);
     /**
@@ -1456,6 +1471,70 @@ void World<T>::rotate_shape(int32_t shape_id, value_type angle, value_type cx, v
 }
 
 template <typename T>
+void World<T>::apply_scale(int32_t shape_id, value_type sx, value_type sy, value_type cx, value_type cy)
+{
+    ShapeRecord & rec = m_shape_registry[static_cast<size_t>(shape_id)];
+    m_rtree->remove(ShapeEntry<T>{shape_id, compute_shape_bbox(rec)});
+
+    // Along the box's x axis u and y axis v = (-uy, ux), which a positive
+    // scale leaves where they are.
+    T const ux = static_cast<T>(rec.obb.ux());
+    T const uy = static_cast<T>(rec.obb.uy());
+    auto scale = [&](T & x, T & y)
+    {
+        T const dx = x - cx;
+        T const dy = y - cy;
+        T const a = sx * (dx * ux + dy * uy);
+        T const b = sy * (-dx * uy + dy * ux);
+        x = cx + a * ux - b * uy;
+        y = cy + a * uy + b * ux;
+    };
+
+    for (uint32_t i = 0; i < rec.segment_count; ++i)
+    {
+        size_t const idx = rec.segment_offset + i;
+        scale(m_segments->x0(idx), m_segments->y0(idx));
+        scale(m_segments->x1(idx), m_segments->y1(idx));
+    }
+    for (uint32_t i = 0; i < rec.curve_count; ++i)
+    {
+        size_t const idx = rec.curve_offset + i;
+        scale(m_curves->x0(idx), m_curves->y0(idx));
+        scale(m_curves->x1(idx), m_curves->y1(idx));
+        scale(m_curves->x2(idx), m_curves->y2(idx));
+        scale(m_curves->x3(idx), m_curves->y3(idx));
+    }
+
+    rec.obb.scale(sx, sy, cx, cy);
+    m_rtree->insert(ShapeEntry<T>{shape_id, compute_shape_bbox(rec)});
+    mark_changed();
+}
+
+template <typename T>
+void World<T>::scale_shape(int32_t shape_id, value_type sx, value_type sy, value_type cx, value_type cy)
+{
+    find_shape_or_throw(shape_id);
+    if (!(std::isfinite(sx) && sx > 0) || !(std::isfinite(sy) && sy > 0))
+    {
+        throw std::invalid_argument(std::format("World::scale_shape: factors ({}, {}) must be finite and positive", sx, sy));
+    }
+    if (sx == value_type(1) && sy == value_type(1))
+    {
+        return;
+    }
+    ShapeRecord & rec = m_shape_registry[static_cast<size_t>(shape_id)];
+    ShapeType const type = rec.type;
+    ShapeType retype = ShapeType::DEAD;
+    if (sx != sy && (type == ShapeType::CIRCLE || type == ShapeType::SQUARE))
+    {
+        retype = type == ShapeType::CIRCLE ? ShapeType::ELLIPSE : ShapeType::RECTANGLE;
+        set_shape_type(rec, retype);
+    }
+    apply_scale(shape_id, sx, sy, cx, cy);
+    record_op({.op = ShapeOp::SCALE, .shape_id = shape_id, .type = type, .retype = retype, .cx = cx, .cy = cy, .sx = sx, .sy = sy});
+}
+
+template <typename T>
 void World<T>::refit_obb(ShapeRecord & rec) const
 {
     // The box keeps its axis, so a shape squeezed to no width (a vertical
@@ -1783,6 +1862,7 @@ bool World<T>::is_noop(ShapeOperationRecord const & rec)
     }
     return ((rec.op == ShapeOp::TRANSLATE || rec.op == ShapeOp::MOVE_POINTS) && rec.dx == value_type(0) && rec.dy == value_type(0)) ||
            (rec.op == ShapeOp::ROTATE && rec.angle == value_type(0)) ||
+           (rec.op == ShapeOp::SCALE && rec.sx == value_type(1) && rec.sy == value_type(1)) ||
            (rec.op == ShapeOp::STYLE && rec.style_before == rec.style_after) ||
            (rec.op == ShapeOp::REORDER && rec.order_from == rec.order_to);
 }
@@ -1806,7 +1886,7 @@ void World<T>::record_op(ShapeOperationRecord const & rec)
         // Merge the incremental edits of one gesture (same shape, operation,
         // pivot, and moved points) into a single net record, so a drag is one
         // undo step. Translations and point moves add; rotations about a fixed
-        // pivot add their angles.
+        // pivot add their angles; scales about a fixed pivot multiply.
         if (m_has_open && m_open_operation.shape_id == rec.shape_id &&
             m_open_operation.op == rec.op && m_open_operation.cx == rec.cx &&
             m_open_operation.cy == rec.cy && m_open_operation.refs == rec.refs)
@@ -1814,6 +1894,14 @@ void World<T>::record_op(ShapeOperationRecord const & rec)
             m_open_operation.dx += rec.dx;
             m_open_operation.dy += rec.dy;
             m_open_operation.angle += rec.angle;
+            m_open_operation.sx *= rec.sx;
+            m_open_operation.sy *= rec.sy;
+            // A later step may be the one that changed the type; the first
+            // step's type stays the one an undo restores.
+            if (rec.retype != ShapeType::DEAD)
+            {
+                m_open_operation.retype = rec.retype;
+            }
             m_open_operation.style_after = rec.style_after;
             m_open_operation.order_to = rec.order_to;
         }
@@ -1846,6 +1934,13 @@ void World<T>::undo_record(ShapeOperationRecord const & rec)
     case ShapeOp::REMOVE: revive_shape(rec.shape_id, rec.type); break;
     case ShapeOp::TRANSLATE: apply_translate(rec.shape_id, -rec.dx, -rec.dy); break;
     case ShapeOp::ROTATE: apply_rotate(rec.shape_id, -rec.angle, rec.cx, rec.cy); break;
+    case ShapeOp::SCALE:
+        if (rec.retype != ShapeType::DEAD)
+        {
+            set_shape_type(m_shape_registry[static_cast<size_t>(rec.shape_id)], rec.type);
+        }
+        apply_scale(rec.shape_id, 1 / rec.sx, 1 / rec.sy, rec.cx, rec.cy);
+        break;
     case ShapeOp::MOVE_POINTS:
         if (rec.retype != ShapeType::DEAD)
         {
@@ -1870,6 +1965,13 @@ void World<T>::redo_record(ShapeOperationRecord const & rec)
     case ShapeOp::REMOVE: kill_shape(rec.shape_id); break;
     case ShapeOp::TRANSLATE: apply_translate(rec.shape_id, rec.dx, rec.dy); break;
     case ShapeOp::ROTATE: apply_rotate(rec.shape_id, rec.angle, rec.cx, rec.cy); break;
+    case ShapeOp::SCALE:
+        if (rec.retype != ShapeType::DEAD)
+        {
+            set_shape_type(m_shape_registry[static_cast<size_t>(rec.shape_id)], rec.retype);
+        }
+        apply_scale(rec.shape_id, rec.sx, rec.sy, rec.cx, rec.cy);
+        break;
     case ShapeOp::MOVE_POINTS:
         if (rec.retype != ShapeType::DEAD)
         {

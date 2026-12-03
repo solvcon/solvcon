@@ -1507,6 +1507,86 @@ class WorldShapeStyleTC(unittest.TestCase):
         self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
 
 
+class WorldScaleShapeTC(unittest.TestCase):
+    """Scale a shape along the sides of its box, about a fixed pivot."""
+
+    def corners(self, sid):
+        return [(round(c.x, 9), round(c.y, 9))
+                for c in self.w.shape_obb(sid).corners()]
+
+    def setUp(self):
+        self.w = solvcon.WorldFp64()
+        # Box corners (-2, 1), (2, 1), (2, -1), (-2, -1).
+        self.sid = self.w.add_rectangle(-2, -1, 2, 1)
+
+    def test_the_pivot_stays_and_the_sides_stretch(self):
+        self.w.scale_shape(self.sid, 2.0, 3.0, -2.0, -1.0)
+        self.assertEqual(self.corners(self.sid),
+                         [(-2, 5), (6, 5), (6, -1), (-2, -1)])
+        # The rectangle's own segments moved with its box.
+        for i in range(4):
+            seg = self.w.segment(i)
+            for x, y in ((seg.x0, seg.y0), (seg.x1, seg.y1)):
+                self.assertIn((round(x, 9), round(y, 9)),
+                              self.corners(self.sid))
+
+    def test_a_turned_shape_stretches_along_its_own_sides(self):
+        self.w.rotate_shape(self.sid, math.pi / 2, 0.0, 0.0)
+        obb = self.w.shape_obb(self.sid)
+        width, height = obb.width, obb.height
+        self.w.scale_shape(self.sid, 2.0, 1.0, obb.center.x, obb.center.y)
+        obb = self.w.shape_obb(self.sid)
+        self.assertAlmostEqual(obb.width, 2 * width)
+        self.assertAlmostEqual(obb.height, height)
+        # The box's own x axis now runs along world y, so the world extent
+        # grows in y, not x.
+        xs, ys = zip(*self.corners(self.sid))
+        self.assertAlmostEqual(max(ys) - min(ys), 2 * width)
+        self.assertAlmostEqual(max(xs) - min(xs), height)
+
+    def test_a_drag_of_steps_is_one_undo_step(self):
+        before = self.corners(self.sid)
+        self.w.begin_operation()
+        for _ in range(3):
+            self.w.scale_shape(self.sid, 1.5, 0.5, 2.0, 1.0)
+        self.w.end_operation()
+        self.w.undo()
+        self.assertEqual(self.corners(self.sid), before)
+        # The next step back is the rectangle's creation.
+        self.w.undo()
+        self.assertFalse(self.w.shape_is_live(self.sid))
+        self.w.redo()
+        self.w.redo()
+        obb = self.w.shape_obb(self.sid)
+        self.assertAlmostEqual(obb.width, 4 * 1.5 ** 3)
+        self.assertAlmostEqual(obb.height, 2 * 0.5 ** 3)
+
+    def test_an_uneven_scale_turns_a_circle_into_an_ellipse(self):
+        sid = self.w.add_circle(0, 0, 1)
+        self.w.scale_shape(sid, 1.0, 1.0, 0.0, 0.0)
+        self.w.scale_shape(sid, 2.0, 2.0, 0.0, 0.0)
+        self.assertEqual(self.w.shape_type_of(sid), "circle")
+        self.w.begin_operation()
+        self.w.scale_shape(sid, 1.0001, 1.0001, 0.0, 0.0)
+        self.w.scale_shape(sid, 2.0, 1.0, 0.0, 0.0)
+        self.w.end_operation()
+        self.assertEqual(self.w.shape_type_of(sid), "ellipse")
+        self.w.undo()
+        self.assertEqual(self.w.shape_type_of(sid), "circle")
+        self.w.redo()
+        self.assertEqual(self.w.shape_type_of(sid), "ellipse")
+
+    def test_a_factor_must_be_positive(self):
+        before = self.corners(self.sid)
+        for sx, sy in ((0.0, 1.0), (1.0, -2.0), (math.nan, 1.0)):
+            with self.assertRaises(ValueError):
+                self.w.scale_shape(self.sid, sx, sy, 0.0, 0.0)
+        self.assertEqual(self.corners(self.sid), before)
+        # Nothing was recorded: the one undo step is the creation.
+        self.w.undo()
+        self.assertFalse(self.w.shape_is_live(self.sid))
+
+
 class WorldDrawOrderTC(unittest.TestCase):
     """The stack the canvas paints from: which shape covers which."""
 

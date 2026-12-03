@@ -162,11 +162,12 @@ class R2DWidgetSelectToolTC(unittest.TestCase):
             self.assertEqual(self.target.cursor().shape(),
                              QtCore.Qt.BitmapCursor, (x, y))
         # Inside the box a press moves the shape, and far off it pans, so
-        # neither shows the rotate cursor.
-        for x, y in ((135, 115), (200, 200)):
+        # neither shows the rotate cursor: the canvas sets no cursor of its
+        # own and the one it inherits shows.
+        for x, y in ((130, 110), (200, 200)):
             _send_mouse(self.target, 'hover', x, y)
-            self.assertEqual(self.target.cursor().shape(),
-                             QtCore.Qt.ArrowCursor, (x, y))
+            self.assertFalse(
+                self.target.testAttribute(QtCore.Qt.WA_SetCursor), (x, y))
 
     def test_a_drag_from_outside_any_corner_rotates_as_one_step(self):
         _send_mouse(self.target, 'press', 100, 100)
@@ -188,6 +189,64 @@ class R2DWidgetSelectToolTC(unittest.TestCase):
         for corner, (bx, by) in zip(after, before):
             self.assertAlmostEqual(corner.x, bx)
             self.assertAlmostEqual(corner.y, by)
+
+    CORNERS = ((60, 80), (140, 80), (140, 120), (60, 120))
+
+    def _box(self):
+        return [(round(c.x, 9), round(c.y, 9))
+                for c in self.world.shape_obb(self.sid).corners()]
+
+    def test_a_corner_shows_a_scale_cursor_unlike_the_rotate_one(self):
+        from PySide6 import QtCore
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        _send_mouse(self.target, 'hover', *self.OUTSIDE_CORNERS[2])
+        rotate = self.target.cursor().pixmap().toImage()
+        for x, y in self.CORNERS:
+            _send_mouse(self.target, 'hover', x, y)
+            cursor = self.target.cursor()
+            self.assertEqual(cursor.shape(), QtCore.Qt.BitmapCursor, (x, y))
+            self.assertNotEqual(cursor.pixmap().toImage(), rotate, (x, y))
+
+    def test_a_corner_drag_scales_about_the_opposite_corner(self):
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        before = self._box()
+        # Drag the bottom-right corner 20 px right and 20 px down: one world
+        # unit each way at zoom 20, so the 4 x 2 box grows to 5 x 3.
+        _send_mouse(self.target, 'press', 140, 120)
+        _send_mouse(self.target, 'move', 150, 130)
+        _send_mouse(self.target, 'move', 160, 140)
+        _send_mouse(self.target, 'release', 160, 140)
+        self.assertEqual(self._box(), [(-2, 1), (3, 1), (3, -2), (-2, -2)])
+        self.world.undo()
+        for (x, y), (bx, by) in zip(self._box(), before):
+            self.assertAlmostEqual(x, bx)
+            self.assertAlmostEqual(y, by)
+
+    def test_a_shift_corner_drag_keeps_the_proportions(self):
+        from PySide6 import QtCore
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        shift = QtCore.Qt.ShiftModifier
+        _send_mouse(self.target, 'press', 140, 120)
+        _send_mouse(self.target, 'move', 180, 125, shift)
+        _send_mouse(self.target, 'release', 180, 125, shift)
+        obb = self.world.shape_obb(self.sid)
+        # The wider pull, 6 of 4 units, sets both sides.
+        self.assertAlmostEqual(obb.width, 6.0)
+        self.assertAlmostEqual(obb.height, 3.0)
+
+    def test_a_corner_drag_past_the_pivot_stops_short_of_it(self):
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        _send_mouse(self.target, 'press', 140, 120)
+        _send_mouse(self.target, 'move', 20, 40)
+        _send_mouse(self.target, 'release', 20, 40)
+        obb = self.world.shape_obb(self.sid)
+        self.assertGreater(obb.width, 0.0)
+        self.assertGreater(obb.height, 0.0)
+        self.assertEqual(self._box()[0], (-2, 1))
 
     def test_a_draw_tool_shows_no_rotate_cursor(self):
         from PySide6 import QtCore
