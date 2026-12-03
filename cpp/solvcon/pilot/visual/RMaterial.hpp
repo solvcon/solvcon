@@ -50,6 +50,7 @@ public:
         Textured, ///< A sampled texture tinted by the uniform color.
         Lit, ///< A per-vertex normal shaded by a directional light.
         ScalarColor, ///< A per-vertex scalar mapped through a LUT texture.
+        ScreenLine, ///< A segment widened to a width in pixels on screen.
     };
 
     explicit RMaterial(Kind kind);
@@ -75,7 +76,8 @@ public:
         bool depth_test = true,
         bool alpha_blend = false,
         int depth_bias = 0,
-        float slope_scaled_depth_bias = 0.0f) const;
+        float slope_scaled_depth_bias = 0.0f,
+        bool depth_write = true) const;
 
     /// Load a baked shader from the Qt resource system.
     static QShader loadShader(QString const & resource_path);

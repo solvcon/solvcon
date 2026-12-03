@@ -158,13 +158,12 @@ def _count_reddish(image):
     return int(mask.sum())
 
 
-def _count_orange(image):
-    """Count strongly orange pixels (the feature-edge overlay color); the
-    white background, black wireframe, and saturated-red boundary highlight
-    all fail the mid-green band."""
-    array = _rgb_array(image)
-    mask = ((array[:, :, 0] > 180) & (array[:, :, 1] > 70)
-            & (array[:, :, 1] < 170) & (array[:, :, 2] < 90))
+def _count_slate(image):
+    """Count dark slate pixels (the feature-edge overlay color); the white
+    background is too light, and the black hairline wireframe too dark."""
+    array = _rgb_array(image).astype(int)
+    low, high = array.min(axis=2), array.max(axis=2)
+    mask = (low > 35) & (high < 100) & (high - low < 25)
     return int(mask.sum())
 
 
@@ -527,7 +526,7 @@ class RDomainWidgetFieldTC(unittest.TestCase):
         self.assertAlmostEqual(1.0, widget.cameraZoom)
 
     def test_show_boundary_highlights_set(self):
-        """showBoundary draws the set's colored ribbon and hides it again.
+        """showBoundary draws the set in its color and hides it again.
 
         Each state grabs a freshly configured widget: a single capture of a
         fully-set-up widget is exact, matching the live screenshot path.
@@ -846,19 +845,19 @@ class RDomainWidgetOverlayTC(unittest.TestCase):
         pilot.RManager.instance.setUp()
 
     def test_feature_edges_draw_and_hide(self):
-        """showFeatureEdges draws the bold orange boundary outline and hides
+        """showFeatureEdges draws the slate boundary outline and hides
         it again. Each state grabs a freshly configured widget so the
         offscreen capture is deterministic."""
         base_widget = pilot.RDomainWidget()
         base_widget.resize(320, 240)
         base_widget.updateMesh(_make_2d_mesh())
-        base = _count_orange(_grab_or_skip(base_widget))
+        base = _count_slate(_grab_or_skip(base_widget))
 
         shown_widget = pilot.RDomainWidget()
         shown_widget.resize(320, 240)
         shown_widget.updateMesh(_make_2d_mesh())
         shown_widget.showFeatureEdges(True)
-        shown = _count_orange(_grab_or_skip(shown_widget))
+        shown = _count_slate(_grab_or_skip(shown_widget))
         self.assertGreater(shown, base)
 
         hidden_widget = pilot.RDomainWidget()
@@ -866,7 +865,7 @@ class RDomainWidgetOverlayTC(unittest.TestCase):
         hidden_widget.updateMesh(_make_2d_mesh())
         hidden_widget.showFeatureEdges(True)
         hidden_widget.showFeatureEdges(False)
-        hidden = _count_orange(_grab_or_skip(hidden_widget))
+        hidden = _count_slate(_grab_or_skip(hidden_widget))
         self.assertLess(hidden, shown)
 
     def test_feature_edges_without_mesh_is_noop(self):
@@ -876,7 +875,7 @@ class RDomainWidgetOverlayTC(unittest.TestCase):
         widget.resize(160, 120)
         widget.showFeatureEdges(True)
         image = _grab_or_skip(widget)
-        self.assertLess(_count_orange(image), 5)
+        self.assertLess(_count_slate(image), 5)
 
     def test_normals_draw_and_hide(self):
         """showNormals draws green face-normal arrows and hides them again."""
@@ -2279,6 +2278,127 @@ class RDomainWidgetAxisTC(unittest.TestCase):
         self.assertGreater(_count_axis_pixels(image, "red"), 0)
         self.assertGreater(_count_axis_pixels(image, "green"), 0)
         self.assertGreater(_count_axis_pixels(image, "blue"), 0)
+
+
+def _hit_away_from_centre(widget, width=320, height=240):
+    """Return a pixel off the centre of the widget, ``width`` by
+    ``height``, whose ray meets the mesh, with the point it meets."""
+    for dx in range(width // 4, 0, -4):
+        for x, y in ((width // 2 + dx, height // 2),
+                     (width // 2 - dx, height // 2)):
+            hit = widget.pickCell(x, y)
+            if hit is not None:
+                return (x, y), hit['point']
+    raise AssertionError("no pixel off the centre meets the mesh")
+
+
+@testing.requires_pilot
+class RDomainWidgetAnchoredNavTC(unittest.TestCase):
+    """The wheel and the pinch zoom where the cursor is: the point under it
+    stays under it."""
+
+    @classmethod
+    def setUpClass(cls):
+        pilot.RManager.instance.setUp()
+
+    def _widget(self, mesh):
+        widget = pilot.RDomainWidget()
+        widget.resize(320, 240)
+        widget.updateMesh(mesh)
+        return widget
+
+    def assert_same_point(self, expected, actual):
+        for a, b in zip(expected, actual):
+            self.assertAlmostEqual(a, b, places=3)
+
+    def test_a_3d_mesh_after_a_2d_one_orbits(self):
+        widget = self._widget(_make_2d_mesh())
+        self.assertEqual("pan", widget.cameraMode)
+        widget.updateMesh(_make_3d_mesh())
+        self.assertEqual("orbit", widget.cameraMode)
+
+    def test_a_chosen_fly_through_survives_a_3d_mesh(self):
+        widget = self._widget(_make_3d_mesh())
+        widget.cameraMode = "fps"
+        widget.updateMesh(_make_3d_mesh())
+        self.assertEqual("fps", widget.cameraMode)
+
+    def test_a_2d_zoom_holds_the_point_under_the_cursor(self):
+        widget = self._widget(_make_2d_mesh())
+        (x, y), point = _hit_away_from_centre(widget)
+        widget.zoomCameraAt(3.0, x, y)
+        self.assertLess(widget.cameraZoom, 1.0)
+        self.assert_same_point(point, widget.pickCell(x, y)['point'])
+
+    def test_a_3d_zoom_holds_the_point_under_the_cursor(self):
+        widget = self._widget(_make_3d_mesh())
+        (x, y), point = _hit_away_from_centre(widget)
+        eye = tuple(widget.cameraPosition)
+        widget.zoomCameraAt(3.0, x, y)
+        self.assertLess(math.dist(point, widget.cameraPosition),
+                        math.dist(point, eye))
+        self.assert_same_point(point, widget.pickCell(x, y)['point'])
+
+    def test_a_3d_zoom_brings_the_pivot_toward_the_cursor(self):
+        widget = self._widget(_make_3d_mesh())
+        (x, y), point = _hit_away_from_centre(widget)
+        before = math.dist(point, widget.cameraTarget)
+        widget.zoomCameraAt(3.0, x, y)
+        self.assertLess(math.dist(point, widget.cameraTarget), before)
+
+
+def _reddish_run(image, column):
+    """The longest run of boundary-colored pixels down a column."""
+    array = _rgb_array(image)[:, column, :].astype(int)
+    mask = (array[:, 0] > 150) & (array[:, 1] < 160) & (array[:, 2] < 120)
+    best = run = 0
+    for hit in mask:
+        run = run + 1 if hit else 0
+        best = max(best, run)
+    return best
+
+
+@testing.requires_pilot
+class RDomainWidgetBoundaryLookTC(unittest.TestCase):
+    """A boundary set is drawn at a width on screen, and a 3D set tints its
+    patch of the surface."""
+
+    @classmethod
+    def setUpClass(cls):
+        pilot.RManager.instance.setUp()
+
+    def _boundary_widget(self, mesh, steps=0.0):
+        widget = pilot.RDomainWidget()
+        widget.resize(320, 240)
+        widget.updateMesh(mesh)
+        _show_only(widget, "wireframe")
+        widget.showBoundary(0, True)
+        if steps:
+            widget.zoomCameraAt(steps, 160.0, 120.0)
+        return widget
+
+    def test_a_2d_boundary_keeps_its_width_on_screen(self):
+        near = _grab_or_skip(self._boundary_widget(_make_2d_mesh()))
+        far = _grab_or_skip(self._boundary_widget(_make_2d_mesh(), -12.0))
+        column = near.width() // 2
+        width = _reddish_run(near, column)
+        # Three logical pixels at the least, at any zoom.
+        self.assertGreaterEqual(width, 3)
+        self.assertLessEqual(abs(_reddish_run(far, column) - width), 1)
+
+    def test_a_3d_set_tints_its_faces(self):
+        def warm(image):
+            array = _rgb_array(image).astype(int)
+            return int(((array[:, :, 0] - array[:, :, 2]) > 40).sum())
+
+        plain = pilot.RDomainWidget()
+        plain.resize(320, 240)
+        plain.updateMesh(_make_3d_mesh())
+        _show_only(plain, "surface")
+        base = warm(_grab_or_skip(plain))
+        tinted = self._boundary_widget(_make_3d_mesh())
+        _show_only(tinted, "surface")
+        self.assertGreater(warm(_grab_or_skip(tinted)), base + 500)
 
 
 if __name__ == '__main__':

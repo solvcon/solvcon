@@ -254,6 +254,41 @@ void RCameraController::pinch(float factor)
     }
 }
 
+float RCameraController::zoomFactor(float steps)
+{
+    return std::exp(steps * ZOOM_PER_STEP);
+}
+
+float RCameraController::zoomSteps(float factor)
+{
+    return (factor > 0.0f) ? std::log(factor) / ZOOM_PER_STEP : 0.0f;
+}
+
+void RCameraController::dollyAbout(QVector3D const & anchor, float factor)
+{
+    QVector3D const reach = m_position - anchor;
+    float const distance = reach.length();
+    if (distance <= 0.0f || factor <= 0.0f)
+    {
+        return;
+    }
+    float const scaled = std::clamp(
+        distance * factor,
+        ORBIT_DISTANCE_MIN * m_radius,
+        ORBIT_DISTANCE_MAX * m_radius);
+    float const applied = scaled / distance;
+    m_position = anchor + reach * applied;
+    m_target = anchor + (m_target - anchor) * applied;
+}
+
+void RCameraController::scaleOrtho(float factor)
+{
+    if (factor > 0.0f)
+    {
+        m_ortho_scale = std::clamp(m_ortho_scale * factor, ORTHO_SCALE_MIN, ORTHO_SCALE_MAX);
+    }
+}
+
 void RCameraController::moveForward(float amount)
 {
     QVector3D const step = forward() * (amount * m_radius);

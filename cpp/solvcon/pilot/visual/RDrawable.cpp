@@ -62,7 +62,8 @@ void RDrawable::prepare(
         /*depth_test*/ true,
         /*alpha_blend*/ true,
         depthBias(),
-        slopeScaledDepthBias()));
+        slopeScaledDepthBias(),
+        depthWrite()));
     m_ready = (nullptr != m_pipeline);
 }
 
@@ -94,8 +95,9 @@ void RDrawable::updateUniform(QRhiResourceUpdateBatch * batch, QMatrix4x4 const 
     float const color[4] = {
         m_color.x(), m_color.y(), m_color.z(), m_color.w() * m_opacity};
     batch->updateDynamicBuffer(m_ubuf.get(), 64, 16, color);
-    float const light[4] = {m_light_dir.x(), m_light_dir.y(), m_light_dir.z(), 0.0f};
-    batch->updateDynamicBuffer(m_ubuf.get(), 80, 16, light);
+    QVector4D const aux = auxUniform();
+    float const tail[4] = {aux.x(), aux.y(), aux.z(), aux.w()};
+    batch->updateDynamicBuffer(m_ubuf.get(), 80, 16, tail);
 }
 
 void RDrawable::draw(QRhiCommandBuffer * cb)

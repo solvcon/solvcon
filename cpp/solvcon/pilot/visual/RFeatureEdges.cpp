@@ -15,18 +15,16 @@ namespace solvcon
 namespace
 {
 
-// A bold orange, distinct from the black wireframe, the white background, and
-// the per-set boundary palette.
-constexpr std::array<float, 3> FEATURE_COLOR{0.95f, 0.45f, 0.05f};
+// A dark slate, the color drawings give an outline: apart from the hairline
+// black wireframe by its width, and from the colors of the boundary sets.
+constexpr std::array<float, 3> FEATURE_COLOR{0.20f, 0.22f, 0.25f};
 
 } /* end namespace */
 
-RFeatureEdges::RFeatureEdges(std::shared_ptr<StaticMesh> const & mesh)
+namespace
 {
-    build(*mesh);
-}
 
-void RFeatureEdges::build(StaticMesh const & mh)
+SimpleCollector<uint32_t> feature_ends(StaticMesh const & mh)
 {
     // Every boundary face, across all sets, contributes its rim edges.
     SimpleCollector<uint32_t> ends;
@@ -35,40 +33,15 @@ void RFeatureEdges::build(StaticMesh const & mh)
     {
         append_face_edges(mh, bndfcs(ibnd, 0), ends);
     }
+    return ends;
+}
 
-    append_edge_ribbons(mh, ends, FEATURE_COLOR, m_interleaved, m_indices);
+} /* end namespace */
+
+RFeatureEdges::RFeatureEdges(std::shared_ptr<StaticMesh> const & mesh)
+    : RScreenLines(*mesh, feature_ends(*mesh), WIDTH)
+{
     setColor(QVector4D(FEATURE_COLOR[0], FEATURE_COLOR[1], FEATURE_COLOR[2], 1.0f));
-}
-
-QRhiVertexInputLayout RFeatureEdges::vertexInputLayout() const
-{
-    QRhiVertexInputLayout layout;
-    layout.setBindings({{6 * sizeof(float)}});
-    layout.setAttributes({
-        {0, 0, QRhiVertexInputAttribute::Float3, 0},
-        {0, 1, QRhiVertexInputAttribute::Float3, 3 * sizeof(float)},
-    });
-    return layout;
-}
-
-void RFeatureEdges::createGeometry(QRhi * rhi, QRhiResourceUpdateBatch * batch)
-{
-    if (0 == m_interleaved.size() || 0 == m_indices.size())
-    {
-        return;
-    }
-
-    quint32 const vbytes = static_cast<quint32>(m_interleaved.size() * sizeof(float));
-    m_vbuf.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, vbytes));
-    m_vbuf->create();
-    batch->uploadStaticBuffer(m_vbuf.get(), m_interleaved.data());
-    m_vertex_count = static_cast<quint32>(m_interleaved.size() / 6);
-
-    quint32 const ibytes = static_cast<quint32>(m_indices.size() * sizeof(uint32_t));
-    m_ibuf.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::IndexBuffer, ibytes));
-    m_ibuf->create();
-    batch->uploadStaticBuffer(m_ibuf.get(), m_indices.data());
-    m_index_count = static_cast<quint32>(m_indices.size());
 }
 
 } /* end namespace solvcon */

@@ -144,7 +144,7 @@ class PilotNamespaceTC(unittest.TestCase):
         viewer = self.env.globals['show_mesh'](mh)
         self.assertIs(viewer.mesh, mh)
         self.assertTrue(viewer.axis)
-        # The console draws like the menus, with a ribbon per group.
+        # The console draws like the menus, with every boundary group shown.
         self.assertEqual(viewer.boundaries, list(range(mh.nbcs)))
         self.assertEqual(self.env.globals['viewers'](), [viewer])
         self.assertEqual(self.env.globals['meshes'](), [mh])

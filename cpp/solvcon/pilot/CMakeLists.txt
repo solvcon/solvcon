@@ -29,6 +29,7 @@ set(SOLVCON_PILOT_PYMODHEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RScalarField.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RScalarBar.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RBoundary.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/visual/RScreenLines.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RFeatureEdges.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RNormals.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RAxisGizmo.hpp
@@ -80,6 +81,7 @@ set(SOLVCON_PILOT_PYMODSOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RScalarField.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RScalarBar.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RBoundary.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/visual/RScreenLines.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RFeatureEdges.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RNormals.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/visual/RSegments.cpp
@@ -132,6 +134,8 @@ set(SOLVCON_PILOT_SHADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/texture.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lit.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lit.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/line.vert
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/line.frag
     CACHE FILEPATH "" FORCE)
 
 # vim: set ff=unix fenc=utf8 nobomb et sw=4 ts=4 sts=4:

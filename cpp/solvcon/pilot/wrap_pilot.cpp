@@ -605,6 +605,17 @@ class SOLVCON_PYTHON_WRAPPER_VISIBILITY WrapRDomainWidget
                 py::arg("dx"),
                 py::arg("dy"))
             .def(
+                "zoomCameraAt",
+                [](wrapped_type & self, float steps, float x, float y)
+                {
+                    self.zoomCameraAt(steps, x, y);
+                },
+                py::arg("steps"),
+                py::arg("x"),
+                py::arg("y"),
+                "Zoom by wheel notches (positive zooms in) about the widget "
+                "pixel (x, y), holding the point under it.")
+            .def(
                 "zoomCamera",
                 [](wrapped_type & self, float steps)
                 {

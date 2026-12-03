@@ -95,6 +95,12 @@ public:
     /// unknown name is ignored.
     void setProjection(std::string const & name);
     std::string projectionName() const;
+    /// Whether the projection in effect is perspective: forced, or auto on a
+    /// 3D domain.
+    bool usesPerspective() const
+    {
+        return (Projection::Perspective == m_projection) || (Projection::Auto == m_projection && 3 == m_ndim);
+    }
 
     /// Point the camera along an axis-aligned or isometric preset and frame
     /// the scene: "front", "back", "left", "right", "top", "bottom", the axis
