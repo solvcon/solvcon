@@ -12,12 +12,37 @@ from PySide6 import QtCore, QtWidgets
 from .._style import PaletteStyled, Shades
 from . import _icons
 from ._appearance import AppearanceEditor
-from ._sections import Placeholder
+from ._sections import Placeholder, Section
 from ._style import Parts, Rules
 
 __all__ = [
+    'ARRANGE',
     'DesignPage',
+    'arrange',
 ]
+
+#: The stacking moves, as ``(world method, label, shortcut)``, top move first.
+ARRANGE = (
+    ("bring_to_front", "Bring to Front", "Ctrl+Shift+]"),
+    ("bring_forward", "Bring Forward", "Ctrl+]"),
+    ("send_backward", "Send Backward", "Ctrl+["),
+    ("send_to_back", "Send to Back", "Ctrl+Shift+["),
+)
+
+
+def arrange(widget, how):
+    """Move the selected shape of canvas ``widget`` in the stack.
+
+    :param how: The ``WorldFp64`` stacking method to call, one of the names in
+        :data:`ARRANGE`.
+    :return: Whether a live shape was selected to move.
+    """
+    world = None if widget is None else widget.world
+    if world is None or not world.shape_is_live(widget.selectedShape):
+        return False
+    getattr(world, how)(widget.selectedShape)
+    widget.requestRepaint()
+    return True
 
 
 def _format(value):
@@ -228,7 +253,8 @@ class DesignPage(PaletteStyled):
         layout.addWidget(self._build_selection())
         self.appearance = AppearanceEditor(self)
         self.appearance.changed.connect(self._on_style_changed)
-        for section in (self.appearance.stroke, self.appearance.fill):
+        for section in (self.appearance.stroke, self.appearance.fill,
+                        self._build_arrange()):
             layout.addWidget(Parts.rule(QtWidgets.QFrame.HLine))
             layout.addWidget(section)
         for title, waits_for in self.PLACEHOLDERS:
@@ -239,6 +265,25 @@ class DesignPage(PaletteStyled):
         layout.addWidget(
             self._add_placeholder("Layers", "shape names", folded=False))
         layout.addStretch(1)
+
+    def _build_arrange(self):
+        """Build the Arrange section: the four stacking moves."""
+        self.arrange = Section("Arrange", parent=self)
+        self.arrange_buttons = {}
+        grid = QtWidgets.QGridLayout()
+        grid.setSpacing(self._GRID_GAP)
+        for index, (how, label, _key) in enumerate(ARRANGE):
+            button = QtWidgets.QPushButton(label, self.arrange)
+            button.setObjectName("action")
+            button.clicked.connect(lambda _=False, h=how: self._on_arrange(h))
+            grid.addWidget(button, index // 2, index % 2)
+            self.arrange_buttons[how] = button
+        self.arrange.body.addLayout(grid)
+        return self.arrange
+
+    def _on_arrange(self, how):
+        arrange(self._canvas(), how)
+        self.refresh()
 
     def _add_placeholder(self, title, waits_for, folded=True):
         self.placeholders[title] = Placeholder(title, waits_for, folded, self)
@@ -323,6 +368,7 @@ class DesignPage(PaletteStyled):
     def _render(self):
         self._render_appearance()
         _widget, world, shape = self._selection()
+        self.arrange.setEnabled(world is not None)
         if world is None:
             self._icon_name = None
             self._name.setText(self.EMPTY_TEXT)

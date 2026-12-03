@@ -90,12 +90,22 @@ class PainterLayersPageTC(unittest.TestCase):
         return [row.name for row in self.page.shown_rows if row.selected()]
 
     def test_every_object_gets_a_row_newest_first(self):
-        # The world draws in registry order, so the last shape added is the
-        # one on top of the canvas and the first the list names.
+        # A new shape goes on top of the stack, so the last shape added is
+        # the one on top of the canvas and the first the list names.
         self.assertEqual(self._names(),
                          [f"Circle {self.cid}", f"Rectangle {self.rid}"])
         self.assertEqual(self.page.count, "2 shapes")
         self.assertTrue(self.page._empty.isHidden())
+
+    def test_the_rows_follow_the_stack(self):
+        self.world.bring_to_front(self.rid)
+        self.page.refresh()
+        self.assertEqual(self._names(),
+                         [f"Rectangle {self.rid}", f"Circle {self.cid}"])
+        self.world.undo()
+        self.page.refresh()
+        self.assertEqual(self._names(),
+                         [f"Circle {self.cid}", f"Rectangle {self.rid}"])
 
     def test_the_metric_is_the_radius_or_the_size(self):
         self.assertEqual([row.metric for row in self.page.shown_rows],

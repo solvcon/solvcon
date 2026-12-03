@@ -699,15 +699,11 @@ void RWorldRenderer2d::paint(QPainter & painter) const
         painter.drawPath(path);
     }
 
-    // Shapes in creation order, so a filled shape covers the ones drawn
-    // before it, as a sheet of paper laid on top would.
-    for (size_t slot = 0; slot < m_world->shape_slot_count(); ++slot)
+    // Shapes from the bottom of the stack up, so a filled shape covers the
+    // ones under it, as a sheet of paper laid on top would.
+    for (int32_t const id : m_world->draw_order())
     {
-        auto const id = static_cast<int32_t>(slot);
-        if (m_world->shape_is_live(id))
-        {
-            paint_shape(painter, id);
-        }
+        paint_shape(painter, id);
     }
 
     // 0D standalone points as dots with a fixed pixel size at any zoom.

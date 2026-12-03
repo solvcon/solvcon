@@ -1507,6 +1507,78 @@ class WorldShapeStyleTC(unittest.TestCase):
         self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
 
 
+class WorldDrawOrderTC(unittest.TestCase):
+    """The stack the canvas paints from: which shape covers which."""
+
+    def setUp(self):
+        self.w = solvcon.WorldFp64()
+        self.a = self.w.add_circle(0, 0, 1)
+        self.b = self.w.add_circle(1, 0, 1)
+        self.c = self.w.add_circle(2, 0, 1)
+
+    def order(self):
+        return self.w.draw_order()
+
+    def test_a_new_shape_goes_on_top(self):
+        self.assertEqual(self.order(), [self.a, self.b, self.c])
+
+    def test_front_and_back(self):
+        self.w.bring_to_front(self.a)
+        self.assertEqual(self.order(), [self.b, self.c, self.a])
+        self.w.send_to_back(self.c)
+        self.assertEqual(self.order(), [self.c, self.b, self.a])
+
+    def test_forward_and_backward_step_one_shape(self):
+        self.w.bring_forward(self.a)
+        self.assertEqual(self.order(), [self.b, self.a, self.c])
+        self.w.send_backward(self.c)
+        self.assertEqual(self.order(), [self.b, self.c, self.a])
+
+    def test_a_step_skips_a_removed_shape(self):
+        # A removed shape keeps its place for undo but covers nothing, so a
+        # step past it would look like no move at all.
+        self.w.remove_shape(self.b)
+        self.w.bring_forward(self.a)
+        self.assertEqual(self.order(), [self.c, self.a])
+        self.w.undo()
+        self.w.undo()
+        self.assertEqual(self.order(), [self.a, self.b, self.c])
+
+    def test_each_move_undoes_and_redoes(self):
+        self.w.bring_to_front(self.a)
+        self.w.send_backward(self.c)
+        self.w.undo()
+        self.assertEqual(self.order(), [self.b, self.c, self.a])
+        self.w.undo()
+        self.assertEqual(self.order(), [self.a, self.b, self.c])
+        self.w.redo()
+        self.w.redo()
+        self.assertEqual(self.order(), [self.c, self.b, self.a])
+
+    def test_a_move_at_the_end_of_the_stack_records_nothing(self):
+        self.w.bring_to_front(self.c)
+        self.w.bring_forward(self.c)
+        self.w.send_to_back(self.a)
+        self.w.send_backward(self.a)
+        # The only undo step left is the creation of the last circle.
+        self.w.undo()
+        self.assertEqual(self.order(), [self.a, self.b])
+
+    def test_moves_in_one_operation_undo_together(self):
+        self.w.begin_operation()
+        self.w.bring_forward(self.a)
+        self.w.bring_forward(self.a)
+        self.w.end_operation()
+        self.assertEqual(self.order(), [self.b, self.c, self.a])
+        self.w.undo()
+        self.assertEqual(self.order(), [self.a, self.b, self.c])
+
+    def test_a_dead_shape_raises(self):
+        self.w.remove_shape(self.a)
+        with self.assertRaises(ValueError):
+            self.w.bring_to_front(self.a)
+
+
 class WorldDescribeStateTC(unittest.TestCase):
     """describe_state(level="basic"): JSON serialization of visible state."""
 

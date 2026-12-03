@@ -10,7 +10,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from .._style import PaletteStyled, Shades
 from . import _icons
 from ._canvas import CanvasPage
-from ._design import DesignPage
+from ._design import ARRANGE, DesignPage, arrange
 from ._layers import LayersPage
 from ._style import Parts, Rules
 from .. import base
@@ -417,6 +417,22 @@ class Painter(base.PilotFeature):
             id="panel.painter", weight=20, checkable=True)
         self._action.toggled.connect(self._on_toggled)
         self._build_tool_actions()
+        self._build_arrange_actions()
+
+    def _build_arrange_actions(self):
+        """The Canvas/Arrange items, moving the selection in the stack."""
+        model = self._mgr.menu_model
+        if model.action("canvas.arrange.bring_to_front"):
+            return
+        model.menu("Canvas/Arrange", weight=20)
+        weight = 10
+        for how, label, key in ARRANGE:
+            self.add_action(
+                "Canvas/Arrange", label,
+                f"{label}: restack the selected shape on the 2D canvas",
+                lambda h=how: arrange(self._mgr.currentR2DWidget(), h),
+                id="canvas.arrange." + how, weight=weight, shortcut=key)
+            weight += 10
 
     def _build_tool_actions(self):
         """One exclusive checkable action per draw tool, the single source of

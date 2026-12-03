@@ -274,6 +274,11 @@ WrapWorld<T> & WrapWorld<T>::wrap_management()
             py::arg("fill_color") = 0,
             py::arg("dash") = "solid",
             "Set the style each shape added from now on starts with.")
+        .def("draw_order", &wrapped_type::draw_order, "Ids of the live shapes, bottom of the stack first.")
+        .def("bring_to_front", &wrapped_type::bring_to_front, py::arg("shape_id"))
+        .def("send_to_back", &wrapped_type::send_to_back, py::arg("shape_id"))
+        .def("bring_forward", &wrapped_type::bring_forward, py::arg("shape_id"))
+        .def("send_backward", &wrapped_type::send_backward, py::arg("shape_id"))
         .def(
             "default_shape_style",
             [](wrapped_type const & self)

@@ -751,16 +751,25 @@ public:
 
     size_t nshape() const { return m_nshape; }
 
-    /**
-     * Number of shape ids handed out so far, live and DEAD alike. Live ids
-     * are below it, in creation order, which is also the drawing order.
-     */
-    size_t shape_slot_count() const { return m_shape_registry.size(); }
-
     ShapeStyle const & shape_style(int32_t shape_id) const { return find_shape_or_throw(shape_id).style; }
 
     /// Change how a shape is drawn. Records an undo step unless nothing changes.
     void set_shape_style(int32_t shape_id, ShapeStyle const & style);
+
+    /**
+     * Ids of the live shapes from the bottom of the stack to the top: the
+     * order the canvas paints them in, so a later shape covers an earlier one.
+     */
+    std::vector<int32_t> draw_order() const;
+
+    /// Move a shape to the top of the stack. Each move records an undo step.
+    void bring_to_front(int32_t shape_id) { reorder(shape_id, m_draw_order.size() - 1); }
+    /// Move a shape to the bottom of the stack.
+    void send_to_back(int32_t shape_id) { reorder(shape_id, 0); }
+    /// Move a shape above the next live shape over it, if any.
+    void bring_forward(int32_t shape_id);
+    /// Move a shape below the next live shape under it, if any.
+    void send_backward(int32_t shape_id);
 
     /// The style a newly added shape starts with.
     ShapeStyle const & default_shape_style() const { return m_default_style; }
@@ -957,6 +966,9 @@ private:
     // TODO: Replace std::vector with a custom SoA container and BoundBoxPad
     // auxiliary class. Consider moving the registry into the R-tree.
     std::vector<ShapeRecord> m_shape_registry;
+    // TODO: Replace std::vector with a container that supports moving an
+    // element, once the stack order settles.
+    std::vector<int32_t> m_draw_order; ///< Every shape id, live or DEAD, bottom of the stack first.
 
     // TODO: Replace std::vector with SimpleCollector or fold into the same
     // SoA container as m_shape_registry (see the TODO above).
@@ -976,6 +988,7 @@ private:
         ROTATE,
         MOVE_POINTS,
         STYLE,
+        REORDER,
     }; /* end enum class ShapeOp */
 
     /// Record of a single shape change, for undo/redo.
@@ -997,6 +1010,9 @@ private:
 
         ShapeStyle style_before{}; ///< Style a STYLE change replaced.
         ShapeStyle style_after{}; ///< Style a STYLE change set.
+
+        size_t order_from = 0; ///< Stack position a REORDER moved the shape from.
+        size_t order_to = 0; ///< Stack position a REORDER moved the shape to.
     }; /* end struct ShapeOperationRecord */
 
     /// Translate a shape's geometry in place and reindex it.
@@ -1012,6 +1028,12 @@ private:
      * the other types stay what they are.
      */
     static ShapeType freeform_type(ShapeType type);
+    /// Stack position of `shape_id` in the draw order.
+    size_t draw_position(int32_t shape_id) const;
+    /// Move a live shape to stack position `to` and record the move.
+    void reorder(int32_t shape_id, size_t to);
+    /// Move the entry at stack position `from` to `to`, shifting those between.
+    void apply_reorder(size_t from, size_t to);
     /// Set a shape's type, giving a shape that becomes a POLYGON its outer ring.
     void set_shape_type(ShapeRecord & rec, ShapeType type);
     /**
@@ -1066,6 +1088,7 @@ int32_t World<T>::register_shape(ShapeType type,
     m_shape_registry[shape_id].obb = OrientedBoundBox3d<double>(
         BoundBox3d<double>(bb.min_x(), bb.min_y(), bb.min_z(), bb.max_x(), bb.max_y(), bb.max_z()));
     m_rtree->insert(ShapeEntry<T>{shape_id, bb});
+    m_draw_order.push_back(shape_id);
 
     // Record the creation so undo removes the shape and redo brings it back
     // with the same type.
@@ -1552,6 +1575,80 @@ void World<T>::set_shape_type(ShapeRecord & rec, ShapeType type)
 }
 
 template <typename T>
+std::vector<int32_t> World<T>::draw_order() const
+{
+    std::vector<int32_t> result;
+    result.reserve(m_nshape);
+    for (int32_t const id : m_draw_order)
+    {
+        if (m_shape_registry[static_cast<size_t>(id)].type != ShapeType::DEAD)
+        {
+            result.push_back(id);
+        }
+    }
+    return result;
+}
+
+template <typename T>
+size_t World<T>::draw_position(int32_t shape_id) const
+{
+    auto const it = std::find(m_draw_order.begin(), m_draw_order.end(), shape_id);
+    return static_cast<size_t>(it - m_draw_order.begin());
+}
+
+template <typename T>
+void World<T>::bring_forward(int32_t shape_id)
+{
+    check_shape_id(shape_id);
+    // Step over DEAD entries: a removed shape keeps its place so an undo
+    // brings it back where it was, but it covers nothing.
+    for (size_t pos = draw_position(shape_id) + 1; pos < m_draw_order.size(); ++pos)
+    {
+        if (shape_is_live(m_draw_order[pos]))
+        {
+            reorder(shape_id, pos);
+            return;
+        }
+    }
+}
+
+template <typename T>
+void World<T>::send_backward(int32_t shape_id)
+{
+    check_shape_id(shape_id);
+    for (size_t pos = draw_position(shape_id); pos > 0; --pos)
+    {
+        if (shape_is_live(m_draw_order[pos - 1]))
+        {
+            reorder(shape_id, pos - 1);
+            return;
+        }
+    }
+}
+
+template <typename T>
+void World<T>::reorder(int32_t shape_id, size_t to)
+{
+    check_shape_id(shape_id);
+    size_t const from = draw_position(shape_id);
+    if (from == to)
+    {
+        return;
+    }
+    apply_reorder(from, to);
+    record_op({.op = ShapeOp::REORDER, .shape_id = shape_id, .order_from = from, .order_to = to});
+}
+
+template <typename T>
+void World<T>::apply_reorder(size_t from, size_t to)
+{
+    int32_t const id = m_draw_order[from];
+    m_draw_order.erase(m_draw_order.begin() + static_cast<std::ptrdiff_t>(from));
+    m_draw_order.insert(m_draw_order.begin() + static_cast<std::ptrdiff_t>(to), id);
+    mark_changed();
+}
+
+template <typename T>
 void World<T>::set_shape_style(int32_t shape_id, ShapeStyle const & style)
 {
     ShapeRecord & rec = find_shape_or_throw(shape_id);
@@ -1686,7 +1783,8 @@ bool World<T>::is_noop(ShapeOperationRecord const & rec)
     }
     return ((rec.op == ShapeOp::TRANSLATE || rec.op == ShapeOp::MOVE_POINTS) && rec.dx == value_type(0) && rec.dy == value_type(0)) ||
            (rec.op == ShapeOp::ROTATE && rec.angle == value_type(0)) ||
-           (rec.op == ShapeOp::STYLE && rec.style_before == rec.style_after);
+           (rec.op == ShapeOp::STYLE && rec.style_before == rec.style_after) ||
+           (rec.op == ShapeOp::REORDER && rec.order_from == rec.order_to);
 }
 
 template <typename T>
@@ -1717,6 +1815,7 @@ void World<T>::record_op(ShapeOperationRecord const & rec)
             m_open_operation.dy += rec.dy;
             m_open_operation.angle += rec.angle;
             m_open_operation.style_after = rec.style_after;
+            m_open_operation.order_to = rec.order_to;
         }
         else
         {
@@ -1758,6 +1857,7 @@ void World<T>::undo_record(ShapeOperationRecord const & rec)
         m_shape_registry[static_cast<size_t>(rec.shape_id)].style = rec.style_before;
         mark_changed();
         break;
+    case ShapeOp::REORDER: apply_reorder(rec.order_to, rec.order_from); break;
     }
 }
 
@@ -1781,6 +1881,7 @@ void World<T>::redo_record(ShapeOperationRecord const & rec)
         m_shape_registry[static_cast<size_t>(rec.shape_id)].style = rec.style_after;
         mark_changed();
         break;
+    case ShapeOp::REORDER: apply_reorder(rec.order_from, rec.order_to); break;
     }
 }
 
@@ -1965,6 +2066,7 @@ void World<T>::clear()
     m_curves = curve_pad_type::construct(/* ndim */ 3);
     m_bare_segment_indices.clear();
     m_shape_registry.clear();
+    m_draw_order.clear();
     m_ring_registry.clear();
     m_nshape = 0;
     m_rtree = std::make_unique<rtree_type>();

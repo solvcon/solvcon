@@ -252,6 +252,21 @@ class PainterDesignPageTC(unittest.TestCase):
         editor.no_fill.click()
         self.assertEqual(self.world.shape_style(self.sid)["fill_color"], 0)
 
+    def test_arrange_moves_the_selection_in_the_stack(self):
+        above = self.world.add_circle(0, 0, 1)
+        self.assertFalse(self.page.arrange.isEnabled())
+        self._select(self.sid)
+        self.assertTrue(self.page.arrange.isEnabled())
+        self.page.arrange_buttons["bring_to_front"].click()
+        self.assertEqual(self.world.draw_order(), [above, self.sid])
+        self.assertGreater(self.canvas.repaints, 0)
+        self.page.arrange_buttons["send_backward"].click()
+        self.assertEqual(self.world.draw_order(), [self.sid, above])
+
+    def test_arrange_without_a_selection_does_nothing(self):
+        self.assertFalse(_design.arrange(self.canvas, "bring_to_front"))
+        self.assertFalse(_design.arrange(None, "bring_to_front"))
+
     def test_without_a_canvas_the_style_sections_are_disabled(self):
         self.canvas = None
         self.page.refresh()
@@ -278,6 +293,33 @@ class PainterDesignPageTC(unittest.TestCase):
         self.page.setPalette(palette)
         self.assertNotEqual(self.page.styleSheet(), before)
         self.assertNotEqual(self.page._icon.pixmap().toImage(), icon)
+
+
+@testing.requires_pilot
+class PainterArrangeMenuTC(unittest.TestCase):
+    """The Canvas/Arrange menu restacks the focused canvas's selection."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mgr = pilot.RManager.instance.setUp()
+        _painter.Painter(mgr=cls.mgr).populate_menu()
+
+    def test_each_move_has_an_item_and_a_key(self):
+        for how, label, key in _design.ARRANGE:
+            with self.subTest(how=how):
+                action = self.mgr.menu_model.action("canvas.arrange." + how)
+                self.assertEqual(action.text(), label)
+                self.assertEqual(action.shortcut().toString(), key)
+
+    def test_an_item_moves_the_selection(self):
+        widget = self.mgr.add2DWidget()
+        world = solvcon.WorldFp64()
+        below = world.add_rectangle(0, 0, 1, 1)
+        above = world.add_circle(0, 0, 1)
+        widget.updateWorld(world)
+        widget.selectedShape = below
+        self.mgr.menu_model.action("canvas.arrange.bring_to_front").trigger()
+        self.assertEqual(world.draw_order(), [above, below])
 
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:
