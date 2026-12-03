@@ -125,6 +125,27 @@ public:
     /// Maps onto the same zoom path as the wheel.
     void pinch(float factor);
 
+    /// The multiplicative zoom that @p steps wheel notches make (greater than
+    /// 1 zooms in), and the notches a multiplicative @p factor amounts to.
+    static float zoomFactor(float steps);
+    static float zoomSteps(float factor);
+
+    /// Move the eye and the target together by @p offset in world units.
+    void translate(QVector3D const & offset)
+    {
+        m_position += offset;
+        m_target += offset;
+    }
+
+    /// Scale the eye and the target about @p anchor by @p factor (less than 1
+    /// moves in), so @p anchor keeps its place on a perspective screen. The
+    /// eye stays within the dolly limits of the anchor.
+    void dollyAbout(QVector3D const & anchor, float factor);
+
+    /// Scale the orthographic zoom by @p factor (less than 1 zooms in) within
+    /// its limits.
+    void scaleOrtho(float factor);
+
     /// Move along the view direction (forward, +) or sideways (strafe, +right)
     /// by a fraction of the scene size; used by the first-person keys.
     void moveForward(float amount);

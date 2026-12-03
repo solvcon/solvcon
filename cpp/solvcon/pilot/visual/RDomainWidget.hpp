@@ -340,6 +340,14 @@ public:
     /// drives); greater than 1 zooms in, less than 1 zooms out.
     void pinchCamera(float factor);
 
+    /// Zoom by @p steps wheel notches (positive zooms in) about the widget
+    /// pixel (x, y): the point under it stays under it. A perspective view
+    /// dollies toward the surface there, a parallel one scales its box.
+    void zoomCameraAt(float steps, float x, float y);
+    /// Pan so the point under the widget pixel @p from lands under @p to, at
+    /// the depth of the surface under @p from.
+    void dragCameraAt(QPointF const & from, QPointF const & to);
+
     std::shared_ptr<StaticMesh> mesh() const { return m_mesh; }
 
     /// Render the current frame offscreen and return it as a QImage. Thin
@@ -409,6 +417,22 @@ private:
     /// Back-project the widget pixel (x, y) to a world-space ray. Returns
     /// false when the viewport or the view-projection is degenerate.
     bool computePickRay(int x, int y, QVector3D & origin, QVector3D & dir) const;
+    bool computePickRay(QPointF const & at, QVector3D & origin, QVector3D & dir) const;
+
+    /// The cell the ray meets first (a boundary face of a 3D mesh, the z = 0
+    /// plane of a 2D one), with the point it meets it, or -1.
+    int32_t hitCell(QVector3D const & origin, QVector3D const & dir, QVector3D & point) const;
+
+    /// The point a navigation gesture at the widget pixel @p at holds on to:
+    /// the surface under it, or else where its ray crosses the plane through
+    /// the target facing the eye.
+    QVector3D navigationAnchor(QPointF const & at) const;
+
+    /// The world point under the widget pixel @p at, at the normalized depth
+    /// @p ndc_z; false where the view-projection is degenerate.
+    bool unproject(QPointF const & at, float ndc_z, QVector3D & point) const;
+    /// The normalized depth of the world @p point on the current view.
+    float ndcDepth(QVector3D const & point) const;
 
     /// Highlight the picked cell (its surface triangles) and record it as the
     /// selection with its bounding box; a kind other than "cell" records the
@@ -474,7 +498,8 @@ private:
 
     bool m_transparent_capture = false; ///< Clear alpha 0 for a capture.
 
-    QPoint m_last_mouse_pos; ///< Last cursor position during a drag.
+    QPointF m_last_mouse_pos; ///< Last cursor position during a drag.
+    float m_drag_depth = 0.0f; ///< Normalized depth a pan drag holds.
 
     /// What the current drag does, chosen at press time from the button and
     /// modifiers through the active navigation mapping.

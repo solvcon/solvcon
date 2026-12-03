@@ -2281,6 +2281,73 @@ class RDomainWidgetAxisTC(unittest.TestCase):
         self.assertGreater(_count_axis_pixels(image, "blue"), 0)
 
 
+def _hit_away_from_centre(widget, width=320, height=240):
+    """Return a pixel off the centre of the widget, ``width`` by
+    ``height``, whose ray meets the mesh, with the point it meets."""
+    for dx in range(width // 4, 0, -4):
+        for x, y in ((width // 2 + dx, height // 2),
+                     (width // 2 - dx, height // 2)):
+            hit = widget.pickCell(x, y)
+            if hit is not None:
+                return (x, y), hit['point']
+    raise AssertionError("no pixel off the centre meets the mesh")
+
+
+@testing.requires_pilot
+class RDomainWidgetAnchoredNavTC(unittest.TestCase):
+    """The wheel and the pinch zoom where the cursor is: the point under it
+    stays under it."""
+
+    @classmethod
+    def setUpClass(cls):
+        pilot.RManager.instance.setUp()
+
+    def _widget(self, mesh):
+        widget = pilot.RDomainWidget()
+        widget.resize(320, 240)
+        widget.updateMesh(mesh)
+        return widget
+
+    def assert_same_point(self, expected, actual):
+        for a, b in zip(expected, actual):
+            self.assertAlmostEqual(a, b, places=3)
+
+    def test_a_3d_mesh_after_a_2d_one_orbits(self):
+        widget = self._widget(_make_2d_mesh())
+        self.assertEqual("pan", widget.cameraMode)
+        widget.updateMesh(_make_3d_mesh())
+        self.assertEqual("orbit", widget.cameraMode)
+
+    def test_a_chosen_fly_through_survives_a_3d_mesh(self):
+        widget = self._widget(_make_3d_mesh())
+        widget.cameraMode = "fps"
+        widget.updateMesh(_make_3d_mesh())
+        self.assertEqual("fps", widget.cameraMode)
+
+    def test_a_2d_zoom_holds_the_point_under_the_cursor(self):
+        widget = self._widget(_make_2d_mesh())
+        (x, y), point = _hit_away_from_centre(widget)
+        widget.zoomCameraAt(3.0, x, y)
+        self.assertLess(widget.cameraZoom, 1.0)
+        self.assert_same_point(point, widget.pickCell(x, y)['point'])
+
+    def test_a_3d_zoom_holds_the_point_under_the_cursor(self):
+        widget = self._widget(_make_3d_mesh())
+        (x, y), point = _hit_away_from_centre(widget)
+        eye = tuple(widget.cameraPosition)
+        widget.zoomCameraAt(3.0, x, y)
+        self.assertLess(math.dist(point, widget.cameraPosition),
+                        math.dist(point, eye))
+        self.assert_same_point(point, widget.pickCell(x, y)['point'])
+
+    def test_a_3d_zoom_brings_the_pivot_toward_the_cursor(self):
+        widget = self._widget(_make_3d_mesh())
+        (x, y), point = _hit_away_from_centre(widget)
+        before = math.dist(point, widget.cameraTarget)
+        widget.zoomCameraAt(3.0, x, y)
+        self.assertLess(math.dist(point, widget.cameraTarget), before)
+
+
 if __name__ == '__main__':
     unittest.main()
 

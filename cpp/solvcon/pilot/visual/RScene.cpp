@@ -226,12 +226,8 @@ QMatrix4x4 RScene::viewProjection(QSize pixel_size, QRhi * rhi) const
         distance = 2.0f * radius;
     }
 
-    bool const use_perspective =
-        (Projection::Perspective == m_projection) ||
-        (Projection::Auto == m_projection && 3 == m_ndim);
-
     QMatrix4x4 proj;
-    if (use_perspective)
+    if (usesPerspective())
     {
         proj.perspective(FOV_DEGREES, aspect, 0.01f * radius, distance + 3.0f * radius);
     }

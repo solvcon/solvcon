@@ -276,6 +276,12 @@ void RDomainWidget::updateMesh(std::shared_ptr<StaticMesh> const & mesh)
     {
         m_scene.camera().setMode(RCameraController::Mode::PanZoom);
     }
+    else if (RCameraController::Mode::PanZoom == m_scene.camera().mode())
+    {
+        // A 3D mesh after a 2D one would keep the in-plane pan and could not
+        // be turned around; a fly-through chosen on purpose stays.
+        m_scene.camera().setMode(RCameraController::Mode::Orbit);
+    }
     QVector3D lo(
         std::numeric_limits<float>::max(),
         std::numeric_limits<float>::max(),
@@ -1089,6 +1095,22 @@ bool point_in_polygon(std::vector<QVector3D> const & poly, float px, float py)
 
 bool RDomainWidget::computePickRay(int x, int y, QVector3D & origin, QVector3D & dir) const
 {
+    return computePickRay(QPointF(x, y), origin, dir);
+}
+
+bool RDomainWidget::computePickRay(QPointF const & at, QVector3D & origin, QVector3D & dir) const
+{
+    QVector3D far_point;
+    if (!unproject(at, -1.0f, origin) || !unproject(at, 1.0f, far_point))
+    {
+        return false;
+    }
+    dir = (far_point - origin).normalized();
+    return true;
+}
+
+bool RDomainWidget::unproject(QPointF const & at, float ndc_z, QVector3D & point) const
+{
     int const w = width();
     int const h = height();
     if (w <= 0 || h <= 0)
@@ -1102,39 +1124,96 @@ bool RDomainWidget::computePickRay(int x, int y, QVector3D & origin, QVector3D &
     {
         return false;
     }
-    float const ndc_x = 2.0f * static_cast<float>(x) / static_cast<float>(w) - 1.0f;
-    float const ndc_y = 1.0f - 2.0f * static_cast<float>(y) / static_cast<float>(h);
-    QVector4D near_h = inv * QVector4D(ndc_x, ndc_y, -1.0f, 1.0f);
-    QVector4D far_h = inv * QVector4D(ndc_x, ndc_y, 1.0f, 1.0f);
-    if (qFuzzyIsNull(near_h.w()) || qFuzzyIsNull(far_h.w()))
+    float const ndc_x = 2.0f * static_cast<float>(at.x()) / static_cast<float>(w) - 1.0f;
+    float const ndc_y = 1.0f - 2.0f * static_cast<float>(at.y()) / static_cast<float>(h);
+    QVector4D const homogeneous = inv * QVector4D(ndc_x, ndc_y, ndc_z, 1.0f);
+    if (qFuzzyIsNull(homogeneous.w()))
     {
         return false;
     }
-    origin = near_h.toVector3DAffine();
-    dir = (far_h.toVector3DAffine() - origin).normalized();
+    point = homogeneous.toVector3DAffine();
     return true;
 }
 
-RDomainWidget::PickResult RDomainWidget::pickCell(int x, int y)
+float RDomainWidget::ndcDepth(QVector3D const & point) const
 {
-    PickResult result;
-    if (nullptr == m_mesh)
-    {
-        return result;
-    }
+    QMatrix4x4 const vp = m_scene.viewProjection(QSize(std::max(width(), 1), std::max(height(), 1)), nullptr);
+    QVector4D const clip = vp * QVector4D(point, 1.0f);
+    return qFuzzyIsNull(clip.w()) ? 0.0f : clip.z() / clip.w();
+}
+
+QVector3D RDomainWidget::navigationAnchor(QPointF const & at) const
+{
+    RCameraController const & camera = m_scene.camera();
     QVector3D origin;
     QVector3D dir;
-    if (!computePickRay(x, y, origin, dir))
+    if (!computePickRay(at, origin, dir))
     {
-        return result;
+        return camera.target();
     }
+    QVector3D point;
+    if (nullptr != m_mesh && hitCell(origin, dir, point) >= 0)
+    {
+        return point;
+    }
+    QVector3D const normal = (camera.target() - camera.position()).normalized();
+    float const facing = QVector3D::dotProduct(dir, normal);
+    if (std::abs(facing) < 1.0e-6f)
+    {
+        return camera.target();
+    }
+    float const t = QVector3D::dotProduct(camera.target() - origin, normal) / facing;
+    return origin + dir * t;
+}
+
+void RDomainWidget::zoomCameraAt(float steps, float x, float y)
+{
+    RCameraController & camera = m_scene.camera();
+    QPointF const at(x, y);
+    if (RCameraController::Mode::FirstPerson == camera.mode())
+    {
+        camera.zoom(steps);
+    }
+    else if (m_scene.usesPerspective())
+    {
+        camera.dollyAbout(navigationAnchor(at), 1.0f / RCameraController::zoomFactor(steps));
+    }
+    else
+    {
+        // Scale the box, then slide the view back so the point that was under
+        // the cursor is under it again.
+        float const depth = ndcDepth(camera.target());
+        QVector3D before;
+        QVector3D after;
+        bool const held = unproject(at, depth, before);
+        camera.scaleOrtho(1.0f / RCameraController::zoomFactor(steps));
+        if (held && unproject(at, depth, after))
+        {
+            camera.translate(before - after);
+        }
+    }
+    update();
+}
+
+void RDomainWidget::dragCameraAt(QPointF const & from, QPointF const & to)
+{
+    QVector3D before;
+    QVector3D after;
+    if (unproject(from, m_drag_depth, before) && unproject(to, m_drag_depth, after))
+    {
+        m_scene.camera().translate(before - after);
+    }
+    update();
+}
+
+int32_t RDomainWidget::hitCell(QVector3D const & origin, QVector3D const & dir, QVector3D & point) const
+{
     StaticMesh const & mh = *m_mesh;
     uint32_t const ndim = mh.ndim();
     auto coord = [&mh, ndim](int32_t ind, uint32_t dm) -> float
     { return (dm < ndim) ? static_cast<float>(mh.ndcrd(ind, dm)) : 0.0f; };
 
     int32_t hit_cell = -1;
-    QVector3D hit_point;
     if (3 == ndim)
     {
         SimpleArray<int32_t> const & bndfcs = mh.bndfcs();
@@ -1156,7 +1235,7 @@ RDomainWidget::PickResult RDomainWidget::pickCell(int x, int y)
                 {
                     best = t;
                     hit_cell = mh.fcicl(ifc);
-                    hit_point = origin + dir * t;
+                    point = origin + dir * t;
                 }
             }
         }
@@ -1181,13 +1260,36 @@ RDomainWidget::PickResult RDomainWidget::pickCell(int x, int y)
                     if (point_in_polygon(poly, hit.x(), hit.y()))
                     {
                         hit_cell = static_cast<int32_t>(icl);
-                        hit_point = hit;
+                        point = hit;
                     }
                 }
             }
         }
     }
 
+    return hit_cell;
+}
+
+RDomainWidget::PickResult RDomainWidget::pickCell(int x, int y)
+{
+    PickResult result;
+    if (nullptr == m_mesh)
+    {
+        return result;
+    }
+    QVector3D origin;
+    QVector3D dir;
+    if (!computePickRay(x, y, origin, dir))
+    {
+        return result;
+    }
+    StaticMesh const & mh = *m_mesh;
+    uint32_t const ndim = mh.ndim();
+    auto coord = [&mh, ndim](int32_t ind, uint32_t dm) -> float
+    { return (dm < ndim) ? static_cast<float>(mh.ndcrd(ind, dm)) : 0.0f; };
+
+    QVector3D hit_point;
+    int32_t const hit_cell = hitCell(origin, dir, hit_point);
     if (hit_cell < 0)
     {
         return result;
@@ -1860,7 +1962,7 @@ void RDomainWidget::pinchCamera(float factor)
 
 void RDomainWidget::mousePressEvent(QMouseEvent * event)
 {
-    m_last_mouse_pos = event->position().toPoint();
+    m_last_mouse_pos = event->position();
 
     Qt::MouseButton const btn = event->button();
     Qt::KeyboardModifiers const mods = event->modifiers();
@@ -1870,7 +1972,7 @@ void RDomainWidget::mousePressEvent(QMouseEvent * event)
         // Middle drives navigation; Alt+left aliases it for a trackpad with no
         // middle button. Shift pans, Ctrl zooms, Alt recenters the pivot, and
         // a plain middle drag orbits. Left alone still orbits (a convenience
-        // over Blender's select), right pans.
+        // over Blender's select), Shift+left pans, right pans.
         bool const navigate = (Qt::MiddleButton == btn) ||
                               (Qt::LeftButton == btn && (mods & Qt::AltModifier));
         if (navigate)
@@ -1896,7 +1998,7 @@ void RDomainWidget::mousePressEvent(QMouseEvent * event)
         }
         else if (Qt::LeftButton == btn)
         {
-            m_drag_action = DragAction::Rotate;
+            m_drag_action = (mods & Qt::ShiftModifier) ? DragAction::Pan : DragAction::Rotate;
         }
         else
         {
@@ -1905,9 +2007,20 @@ void RDomainWidget::mousePressEvent(QMouseEvent * event)
     }
     else
     {
-        // Default mapping: left rotates, other buttons pan.
-        m_drag_action = (Qt::LeftButton == btn) ? DragAction::Rotate
-                                                : DragAction::Pan;
+        // Default mapping: left rotates (Shift+left pans), other buttons pan.
+        bool const rotates = (Qt::LeftButton == btn) && !(mods & Qt::ShiftModifier);
+        m_drag_action = rotates ? DragAction::Rotate : DragAction::Pan;
+    }
+    // A 2D view has nothing to rotate: its drag pans.
+    if (DragAction::Rotate == m_drag_action && RCameraController::Mode::PanZoom == m_scene.camera().mode())
+    {
+        m_drag_action = DragAction::Pan;
+    }
+    if (DragAction::Pan == m_drag_action)
+    {
+        // The pan holds the depth of what was grabbed, so it stays under the
+        // cursor however near or far it is.
+        m_drag_depth = ndcDepth(navigationAnchor(m_last_mouse_pos));
     }
     update();
 }
@@ -1918,19 +2031,21 @@ void RDomainWidget::mouseMoveEvent(QMouseEvent * event)
     {
         return;
     }
-    QPoint const pos = event->position().toPoint();
-    float const dx = static_cast<float>(pos.x() - m_last_mouse_pos.x());
-    float const dy = static_cast<float>(pos.y() - m_last_mouse_pos.y());
+    QPointF const pos = event->position();
+    QPointF const last = m_last_mouse_pos;
     m_last_mouse_pos = pos;
+    float const dx = static_cast<float>(pos.x() - last.x());
+    float const dy = static_cast<float>(pos.y() - last.y());
     switch (m_drag_action)
     {
     case DragAction::Pan:
-        m_scene.camera().pan(dx, dy);
-        break;
+        dragCameraAt(last, pos);
+        return;
     case DragAction::Zoom:
-        // Dragging up zooms in; scale the pixel delta to wheel-notch units.
-        m_scene.camera().zoom(-dy * 0.05f);
-        break;
+        // Dragging up zooms in about the view center; scale the pixel delta to
+        // wheel-notch units.
+        zoomCameraAt(-dy * 0.05f, 0.5f * static_cast<float>(width()), 0.5f * static_cast<float>(height()));
+        return;
     default:
         m_scene.camera().rotate(dx, dy);
         break;
@@ -1945,10 +2060,11 @@ void RDomainWidget::mouseReleaseEvent(QMouseEvent *)
 
 void RDomainWidget::wheelEvent(QWheelEvent * event)
 {
-    // One wheel notch is 120 eighths of a degree.
+    // One wheel notch is 120 eighths of a degree; a trackpad sends fractions
+    // of a notch. The zoom holds the point under the cursor.
     float const steps = static_cast<float>(event->angleDelta().y()) / 120.0f;
-    m_scene.camera().zoom(steps);
-    update();
+    QPointF const at = event->position();
+    zoomCameraAt(steps, static_cast<float>(at.x()), static_cast<float>(at.y()));
 }
 
 bool RDomainWidget::event(QEvent * event)
@@ -1956,13 +2072,15 @@ bool RDomainWidget::event(QEvent * event)
     // A trackpad pinch arrives as a native zoom gesture whose value() is the
     // incremental magnification (positive spreads, negative pinches); a
     // touchscreen pinch arrives as a QPinchGesture whose scaleFactor() is the
-    // incremental multiplier. Feed both to pinchCamera as a scale around 1.
+    // incremental multiplier. Both zoom about where the fingers are.
     if (QEvent::NativeGesture == event->type())
     {
         auto * gesture = static_cast<QNativeGestureEvent *>(event);
         if (Qt::ZoomNativeGesture == gesture->gestureType())
         {
-            pinchCamera(1.0f + static_cast<float>(gesture->value()));
+            float const steps = RCameraController::zoomSteps(1.0f + static_cast<float>(gesture->value()));
+            QPointF const at = gesture->position();
+            zoomCameraAt(steps, static_cast<float>(at.x()), static_cast<float>(at.y()));
             return true;
         }
     }
@@ -1971,7 +2089,9 @@ bool RDomainWidget::event(QEvent * event)
         auto * gesture = static_cast<QGestureEvent *>(event);
         if (auto * pinch = static_cast<QPinchGesture *>(gesture->gesture(Qt::PinchGesture)))
         {
-            pinchCamera(static_cast<float>(pinch->scaleFactor()));
+            float const steps = RCameraController::zoomSteps(static_cast<float>(pinch->scaleFactor()));
+            QPointF const at = mapFromGlobal(pinch->centerPoint());
+            zoomCameraAt(steps, static_cast<float>(at.x()), static_cast<float>(at.y()));
             return true;
         }
     }
