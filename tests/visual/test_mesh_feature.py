@@ -101,7 +101,7 @@ class MeshDrawerTC(unittest.TestCase):
         self.drawer = visual.MeshDrawer(self.mgr)
         self.mh = _make_rectangle()
 
-    def test_show_ribbons_every_boundary_group(self):
+    def test_show_every_boundary_group(self):
         w = self.drawer.show(self.mh)
         self.assertEqual(self.mgr.viewers, [w])
         self.assertEqual(w.calls[:2], [('mesh', self.mh), ('axis', True)])
@@ -121,14 +121,14 @@ class MeshDrawerTC(unittest.TestCase):
         second = self.drawer.draw(self.mh, "b")
         self.assertEqual(self.mgr.viewers, [first, second])
 
-    def test_given_viewer_drops_the_old_ribbons(self):
+    def test_given_viewer_drops_the_old_boundaries(self):
         from solvcon.pilot import visual
         w = self.drawer.show(self.mh)
         tri = visual.SampleMesh().make('triangle')
         w.calls.clear()
         self.assertIs(self.drawer.show(tri, viewer=w), w)
         self.assertEqual(self.mgr.viewers, [w])
-        # The four rectangle ribbons go before the triangle takes their place.
+        # The four rectangle sets go before the triangle takes their place.
         self.assertEqual(
             w.calls, [('boundary', i, False) for i in range(4)]
             + [('mesh', tri), ('axis', True), ('boundary', 0, True)])
@@ -174,7 +174,7 @@ class MeshSummaryTC(unittest.TestCase):
         self.assertEqual(
             self._summary(mh, "triangle"),
             f"triangle: 3 cells, {mh.nedge} edges\n"
-            f"boundary ribbons: bc0 ({mh.bc(0).nbound} faces)\n")
+            f"boundary sets: bc0 ({mh.bc(0).nbound} faces)\n")
 
     def test_boundary_groups_go_by_their_names(self):
         mh = _make_rectangle()

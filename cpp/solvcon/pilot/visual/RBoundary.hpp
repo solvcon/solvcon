@@ -7,40 +7,73 @@
 
 /**
  * @file
- * Draw a single mesh boundary set as thick colored ribbons over the
- * wireframe.
+ * Draw a single mesh boundary set: its edges as smooth lines of a fixed width
+ * on screen, and in 3D its faces as a tinted patch of the surface.
  *
  * @ingroup group_domain
  */
 
 #include <solvcon/pilot/common/common_detail.hpp> // Must be the first include.
 
-#include <solvcon/pilot/visual/RDrawable.hpp>
+#include <solvcon/pilot/visual/RScreenLines.hpp>
 
 #include <solvcon/solvcon.hpp>
 
+#include <array>
 #include <memory>
 
 namespace solvcon
 {
 
+/// The color of boundary set @p ibc, from a palette that people with a color
+/// vision deficiency still tell apart (Okabe and Ito); it repeats for meshes
+/// with many sets.
+std::array<float, 3> boundary_color(int ibc);
+
 /**
- * @brief A single boundary set drawn as thick colored ribbons over the
- * wireframe so the set stands out.
+ * @brief The edges of a single boundary set drawn as smooth colored lines.
  *
- * Each boundary edge is widened into a flat quad (two triangles) lifted
- * slightly toward the viewer, because line width is clamped to one pixel in
- * the core profile. @ref ibc identifies which boundary set this draws.
+ * A 2D set is a chain of edges, all of them drawn in the set color. A 3D set
+ * is a patch of the surface, whose own edges the wireframe already shows;
+ * only the rim of the patch, where it meets another set or ends, is drawn, in
+ * a neutral slate, and the patch itself is tinted by @ref RBoundaryPatch.
  *
  * @ingroup group_domain
  */
 class RBoundary
+    : public RScreenLines
+{
+
+public:
+
+    /// The width of the lines of a 2D set, and of the rim of a 3D one, in
+    /// logical pixels.
+    static constexpr float WIDTH = 3.0f;
+    static constexpr float RIM_WIDTH = 2.0f;
+
+    RBoundary(std::shared_ptr<StaticMesh> const & mesh, int ibc);
+
+    int ibc() const { return m_ibc; }
+
+private:
+
+    int m_ibc = -1;
+
+}; /* end class RBoundary */
+
+/**
+ * @brief The faces of a single boundary set of a 3D mesh, shaded in a light
+ * tint of the set color over the surface.
+ *
+ * @ingroup group_domain
+ */
+class RBoundaryPatch
     : public RDrawable
 {
 
 public:
 
-    RBoundary(std::shared_ptr<StaticMesh> const & mesh, int ibc);
+    RBoundaryPatch(std::shared_ptr<StaticMesh> const & mesh, int ibc);
 
     int ibc() const { return m_ibc; }
 
@@ -48,7 +81,7 @@ public:
 
 protected:
 
-    RMaterial::Kind materialKind() const override { return RMaterial::Kind::VertexColor; }
+    RMaterial::Kind materialKind() const override { return RMaterial::Kind::Lit; }
 
     QRhiGraphicsPipeline::Topology topology() const override { return QRhiGraphicsPipeline::Triangles; }
 
@@ -56,17 +89,19 @@ protected:
 
     void createGeometry(QRhi * rhi, QRhiResourceUpdateBatch * batch) override;
 
-private:
+    // Over the surface, which sinks by two, and under the coplanar wireframe.
+    int depthBias() const override { return 1; }
+    float slopeScaledDepthBias() const override { return 0.5f; }
 
-    void build(StaticMesh const & mh, int ibc);
+private:
 
     int m_ibc = -1;
 
-    // Interleaved [x, y, z, r, g, b] per ribbon vertex.
-    SimpleCollector<float> m_interleaved;
+    // Interleaved [x, y, z, nx, ny, nz] per vertex, one flat normal per face.
+    SimpleCollector<float> m_vertices;
     SimpleCollector<uint32_t> m_indices;
 
-}; /* end class RBoundary */
+}; /* end class RBoundaryPatch */
 
 } /* end namespace solvcon */
 

@@ -177,7 +177,7 @@ public:
     /// Set the title text over the scalar bar.
     void setScalarBarTitle(std::string const & title);
 
-    /// Show or hide the highlight ribbon for boundary set @p ibc.
+    /// Show or hide boundary set @p ibc: lines in 2D, a tinted patch with its rim in 3D.
     void showBoundary(int ibc, bool show);
 
     /// Show or hide the domain's boundary (feature) edges as one bold overlay.

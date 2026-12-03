@@ -16,8 +16,6 @@
 
 #include <solvcon/solvcon.hpp>
 
-#include <array>
-
 namespace solvcon
 {
 
@@ -25,17 +23,6 @@ namespace solvcon
 /// face is a single edge; a 3D face is a polygon whose rim edges close the
 /// loop back to the first node.
 void append_face_edges(StaticMesh const & mh, int32_t ifc, SimpleCollector<uint32_t> & ends);
-
-/// Widen the edges in @p ends (node-index pairs) into flat @p color quads
-/// lifted toward the viewer, so they read about twice the hairline wireframe
-/// and win the depth test against it. Appends interleaved [x, y, z, r, g, b]
-/// vertices to @p interleaved and their triangle indices to @p indices.
-void append_edge_ribbons(
-    StaticMesh const & mh,
-    SimpleCollector<uint32_t> const & ends,
-    std::array<float, 3> const & color,
-    SimpleCollector<float> & interleaved,
-    SimpleCollector<uint32_t> & indices);
 
 } /* end namespace solvcon */
 

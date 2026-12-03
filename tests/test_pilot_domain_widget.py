@@ -526,7 +526,7 @@ class RDomainWidgetFieldTC(unittest.TestCase):
         self.assertAlmostEqual(1.0, widget.cameraZoom)
 
     def test_show_boundary_highlights_set(self):
-        """showBoundary draws the set's colored ribbon and hides it again.
+        """showBoundary draws the set in its color and hides it again.
 
         Each state grabs a freshly configured widget: a single capture of a
         fully-set-up widget is exact, matching the live screenshot path.
@@ -2345,6 +2345,60 @@ class RDomainWidgetAnchoredNavTC(unittest.TestCase):
         before = math.dist(point, widget.cameraTarget)
         widget.zoomCameraAt(3.0, x, y)
         self.assertLess(math.dist(point, widget.cameraTarget), before)
+
+
+def _reddish_run(image, column):
+    """The longest run of boundary-colored pixels down a column."""
+    array = _rgb_array(image)[:, column, :].astype(int)
+    mask = (array[:, 0] > 150) & (array[:, 1] < 160) & (array[:, 2] < 120)
+    best = run = 0
+    for hit in mask:
+        run = run + 1 if hit else 0
+        best = max(best, run)
+    return best
+
+
+@testing.requires_pilot
+class RDomainWidgetBoundaryLookTC(unittest.TestCase):
+    """A boundary set is drawn at a width on screen, and a 3D set tints its
+    patch of the surface."""
+
+    @classmethod
+    def setUpClass(cls):
+        pilot.RManager.instance.setUp()
+
+    def _boundary_widget(self, mesh, steps=0.0):
+        widget = pilot.RDomainWidget()
+        widget.resize(320, 240)
+        widget.updateMesh(mesh)
+        _show_only(widget, "wireframe")
+        widget.showBoundary(0, True)
+        if steps:
+            widget.zoomCameraAt(steps, 160.0, 120.0)
+        return widget
+
+    def test_a_2d_boundary_keeps_its_width_on_screen(self):
+        near = _grab_or_skip(self._boundary_widget(_make_2d_mesh()))
+        far = _grab_or_skip(self._boundary_widget(_make_2d_mesh(), -12.0))
+        column = near.width() // 2
+        width = _reddish_run(near, column)
+        # Three logical pixels at the least, at any zoom.
+        self.assertGreaterEqual(width, 3)
+        self.assertLessEqual(abs(_reddish_run(far, column) - width), 1)
+
+    def test_a_3d_set_tints_its_faces(self):
+        def warm(image):
+            array = _rgb_array(image).astype(int)
+            return int(((array[:, :, 0] - array[:, :, 2]) > 40).sum())
+
+        plain = pilot.RDomainWidget()
+        plain.resize(320, 240)
+        plain.updateMesh(_make_3d_mesh())
+        _show_only(plain, "surface")
+        base = warm(_grab_or_skip(plain))
+        tinted = self._boundary_widget(_make_3d_mesh())
+        _show_only(tinted, "surface")
+        self.assertGreater(warm(_grab_or_skip(tinted)), base + 500)
 
 
 if __name__ == '__main__':

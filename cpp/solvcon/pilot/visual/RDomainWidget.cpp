@@ -956,16 +956,24 @@ void RDomainWidget::showBoundary(int ibc, bool show)
     m_scene.removeDrawableIf(
         [ibc](RDrawable const * d)
         {
-            auto const * boundary = dynamic_cast<RBoundary const *>(d);
-            return nullptr != boundary && boundary->ibc() == ibc;
+            auto const * edges = dynamic_cast<RBoundary const *>(d);
+            auto const * patch = dynamic_cast<RBoundaryPatch const *>(d);
+            return (nullptr != edges && edges->ibc() == ibc) || (nullptr != patch && patch->ibc() == ibc);
         });
 
     if (show && nullptr != m_mesh)
     {
-        auto boundary = std::make_unique<RBoundary>(m_mesh, ibc);
-        if (boundary->hasGeometry())
+        // The patch goes in first: it blends over the surface, and the lines
+        // blend over it.
+        auto patch = std::make_unique<RBoundaryPatch>(m_mesh, ibc);
+        if (patch->hasGeometry())
         {
-            m_scene.addDrawable(std::move(boundary));
+            m_scene.addDrawable(std::move(patch));
+        }
+        auto edges = std::make_unique<RBoundary>(m_mesh, ibc);
+        if (edges->hasGeometry())
+        {
+            m_scene.addDrawable(std::move(edges));
         }
     }
 

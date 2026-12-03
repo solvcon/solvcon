@@ -259,8 +259,8 @@ class SampleMesh:
 
 class MeshDrawer:
     """
-    Show a mesh in a 3D viewer of ``mgr``, with the axis and a ribbon for
-    each boundary group.  The viewer is a new window unless one is given.
+    Show a mesh in a 3D viewer of ``mgr``, with the axis and every boundary
+    group drawn.  The viewer is a new window unless one is given.
     """
 
     def __init__(self, mgr):
@@ -279,7 +279,7 @@ class MeshDrawer:
             w = self._mgr.add3DWidget()
         else:
             w = viewer
-            # updateMesh() keeps the ribbons, which belong to the old mesh.
+            # updateMesh() keeps the boundary drawings of the old mesh.
             if w.mesh is not None:
                 for ibc in range(w.mesh.nbcs):
                     w.showBoundary(ibc, False)
@@ -299,7 +299,7 @@ class MeshDrawer:
         rectangle writes::
 
             quad: 8 cells, 22 edges
-            boundary ribbons: red inlet (2 faces), top (4 faces), ...
+            boundary sets: red inlet (2 faces), top (4 faces), ...
 
         An unnamed boundary group shows as ``bc0``, ``bc1``, and so on.
         """
@@ -323,7 +323,7 @@ class MeshDrawer:
                 name = cls._boundary_name(mh, ibc)
                 parts.append(f"{notes.get(name, name)} "
                              f"({mh.bc(ibc).nbound} faces)")
-            text += "boundary ribbons: " + ", ".join(parts) + "\n"
+            text += "boundary sets: " + ", ".join(parts) + "\n"
         return text
 
 
