@@ -2,14 +2,15 @@
 # BSD 3-Clause License, see COPYING
 
 
-"""The Qt-free model of the mesh tool: the sources check and build, and
-the inspection measures the body of a mesh."""
+"""The Qt-free model of the mesh tool: the sources check and build, the
+document keeps its mesh through a failed build, the inspection measures
+the body of a mesh, and the presenter words it."""
 
 import os
 import unittest
 
-from solvcon.apps.meshtool import (ExampleSource, GmshSource,
-                                   RectangleSource, inspect)
+from solvcon.apps.meshtool import (ExampleSource, GmshSource, MeshDocument,
+                                   RectangleSource, inspect, summary)
 
 DATA = os.path.join(os.path.dirname(__file__), os.pardir, os.pardir, "data")
 
@@ -50,6 +51,30 @@ class SourceTC(unittest.TestCase):
                          ExampleSource(name='3dmix').title())
 
 
+class MeshDocumentTC(unittest.TestCase):
+
+    def test_a_failed_build_keeps_the_mesh_and_tells_the_listeners(self):
+        doc = MeshDocument()
+        told = []
+        doc.listeners.append(told.append)
+        self.assertFalse(doc.build(RectangleSource(nx=8, ny=4)).error)
+        mesh, report = doc.mesh, doc.report
+        entry = doc.build(_gmsh("nope.msh"))
+        self.assertIn("is not a file", entry.error)
+        self.assertIs(mesh, doc.mesh)
+        self.assertIs(report, doc.report)
+        self.assertEqual(doc.history, told)
+
+    def test_latest_is_the_last_source_of_a_kind_or_its_defaults(self):
+        doc = MeshDocument()
+        self.assertEqual(RectangleSource(), doc.latest('rect'))
+        doc.build(RectangleSource(nx=8))
+        doc.build(RectangleSource(nx=3))
+        doc.build(ExampleSource(name='3dmix'))
+        # A rectangle that failed to build is not the latest.
+        self.assertEqual(8, doc.latest('rect').nx)
+
+
 class InspectTC(unittest.TestCase):
 
     def test_the_counts_leave_the_ghosts_out(self):
@@ -68,6 +93,24 @@ class InspectTC(unittest.TestCase):
             (('bad', "1 cell of zero volume"),
              ('warn', "3 boundary faces in unnamed groups (bc0)")),
             inspect(mh).findings)
+
+
+class PresenterTC(unittest.TestCase):
+
+    def test_the_card_reads_the_report(self):
+        doc = MeshDocument()
+        doc.build(_gmsh("gmsh_triangle.msh"))
+        card = summary(doc)
+        rows = dict(card.rows)
+        self.assertEqual("gmsh_triangle.msh", rows['mesh'])
+        # One cell shape needs no breakdown.
+        self.assertNotIn("(", rows['cells'])
+        self.assertIn("cell area", rows)
+        # Each interval holds together; a line breaks between them.
+        self.assertIn("\u00a0", rows['box'])
+        self.assertEqual('warn', card.note[1])
+        doc.build(_gmsh("nope.msh"))
+        self.assertEqual('bad', summary(doc).note[1])
 
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:
