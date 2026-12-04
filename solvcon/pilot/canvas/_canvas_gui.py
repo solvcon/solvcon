@@ -462,7 +462,7 @@ class Canvas(base.PilotFeature):
 
         left_sampler = curve.CurveSampler(self._world, hyperbola)
         left_sampler.populate_points(npoint=100)
-        left_sampler.points.x.ndarray[:] *= -1.0
+        left_sampler.points.x.imul(-1.0)
         left_sampler.draw_cbc()
 
         self._update_widget()

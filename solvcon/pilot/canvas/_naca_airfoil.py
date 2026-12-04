@@ -194,10 +194,8 @@ class Naca4Sampler(object):
         :return: None
         """
         self.points = self.naca4.calc_points(npoint)
-        self.points.x.ndarray[:] *= fac
-        self.points.y.ndarray[:] *= fac
-        self.points.x.ndarray[:] += off_x
-        self.points.y.ndarray[:] += off_y
+        self.points.x.imul(fac).iadd(off_x)
+        self.points.y.imul(fac).iadd(off_y)
 
     def draw_line(self):
         """
