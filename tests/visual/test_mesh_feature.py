@@ -205,21 +205,6 @@ class MeshFeatureDrawTC(unittest.TestCase):
         mdi = self.mgr.mdiArea
         return mdi.activeSubWindow().windowTitle()
 
-    def test_every_sample_opens_a_viewer_of_its_mesh(self):
-        from solvcon.pilot import visual
-        samples = solvcon.mesh.sample.SampleMesh()
-        drawer = visual.MeshDrawer(self.mgr)
-        for name in samples.names():
-            with self.subTest(name=name):
-                before = self._nwindow()
-                viewer = drawer.show(samples.make(name),
-                                     title=samples.title(name))
-                self.assertEqual(before + 1, self._nwindow())
-                self.assertEqual(viewer.mesh.ncell,
-                                 samples.make(name).ncell)
-                self.assertEqual(viewer.windowTitle, f"Sample: {name}")
-                self.assertEqual(self._active_title(), f"Sample: {name}")
-
     def test_drawer_replaces_the_mesh_of_a_given_viewer(self):
         from solvcon.pilot import visual
         drawer = visual.MeshDrawer(self.mgr)

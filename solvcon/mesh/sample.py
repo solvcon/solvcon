@@ -30,14 +30,9 @@ class SampleMesh:
 
     @classmethod
     def names(cls):
-        """The sample-mesh names, in definition (menu) order."""
+        """The sample-mesh names, in definition order."""
         return tuple(name[len('mesh_'):] for name in vars(cls)
                      if name.startswith('mesh_'))
-
-    @staticmethod
-    def title(name):
-        """The sub-window title of the sample mesh named ``name``."""
-        return f"Sample: {name}"
 
     def mesh_triangle(self):
         mh = core.StaticMesh(ndim=2, nnode=4, nface=0, ncell=3)
