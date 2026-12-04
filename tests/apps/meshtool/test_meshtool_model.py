@@ -9,8 +9,11 @@ the body of a mesh, and the presenter words it."""
 import os
 import unittest
 
+import numpy as np
+
 from solvcon.apps.meshtool import (ExampleSource, GmshSource, MeshDocument,
-                                   RectangleSource, inspect, summary)
+                                   RectangleSource, inspect, sketch,
+                                   summary)
 
 DATA = os.path.join(os.path.dirname(__file__), os.pardir, os.pardir, "data")
 
@@ -112,5 +115,22 @@ class PresenterTC(unittest.TestCase):
         doc.build(_gmsh("nope.msh"))
         self.assertEqual('bad', summary(doc).note[1])
 
+
+class SketchTC(unittest.TestCase):
+
+    def test_a_small_mesh_fills_the_unit_square(self):
+        mh = RectangleSource(nx=4, ny=2, x1=2.0, cell_type='quad').build()
+        inner, outer = sketch(mh)
+        # 22 edges of a 4 x 2 grid: the 12 on the rim and the 10 inside.
+        self.assertEqual((10, 12), (len(inner), len(outer)))
+        both = np.concatenate([inner, outer])
+        self.assertEqual((0.0, 1.0), (both.min(), both.max()))
+
+    def test_a_dense_mesh_is_cropped_to_a_corner(self):
+        mh = RectangleSource(nx=40, ny=10, cell_type='quad').build()
+        inner, outer = sketch(mh, edges=50)
+        self.assertLess(len(inner) + len(outer), 120)
+        both = np.concatenate([inner, outer])
+        self.assertAlmostEqual(0.0, both[..., 0].min())
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

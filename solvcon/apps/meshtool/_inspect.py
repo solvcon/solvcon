@@ -2,8 +2,8 @@
 # BSD 3-Clause License, see COPYING
 
 
-"""What the tool reads off a mesh: its figures and what the checks
-find."""
+"""What the viewer reads off a mesh: its figures, what the checks find,
+and the sketch of its thumbnail."""
 
 import dataclasses
 
@@ -16,6 +16,7 @@ __all__ = [
     'cell_counts',
     'cell_text',
     'inspect',
+    'sketch',
 ]
 
 
@@ -117,6 +118,73 @@ def cell_text(counts):
     """Return the counts of :func:`cell_counts` as text, like ``2 tri, 1
     quad``."""
     return ", ".join(f"{count} {name}" for name, count in counts)
+
+
+def sketch(mh, edges=100, aspect=2.0):
+    """Return the edges of ``mh`` as seen in its list thumbnail.
+
+    A 3D mesh is seen from the isometric direction, z up.  A mesh too
+    dense or too long to read at thumbnail size is cropped to its lower
+    left corner, so its cells still show.  The window is scaled into the
+    unit square, centred, with y up; edges that leave it reach past the
+    square, for the painter to clip.
+
+    :param edges: About how many edges the window may hold.
+    :param aspect: The longest the window may be over its width.
+    :return: ``(inner, outer)``, each an array of shape ``(n, 2, 2)`` of
+        segment ends; the outer edges belong to boundary faces.
+    """
+    crd = _body(mh.ndcrd)
+    if 3 == mh.ndim:
+        crd = np.column_stack(((crd[:, 0] - crd[:, 1]) * np.sqrt(0.75),
+                               crd[:, 2] - (crd[:, 0] + crd[:, 1]) / 2))
+    else:
+        crd = crd[:, :2]
+    pairs, outer = _edges(mh)
+    if not len(pairs):
+        empty = np.zeros((0, 2, 2))
+        return empty, empty
+
+    lower, upper = crd.min(axis=0), crd.max(axis=0)
+    full = np.maximum(upper - lower, 1e-30)
+    size = np.minimum(full, full.min() * aspect)
+    # Edges spread about evenly, so the window keeps its share of them.
+    held = len(pairs) * np.prod(size / full)
+    if held > edges:
+        size = size * np.sqrt(edges / held)
+    inside = np.all((crd >= lower) & (crd <= lower + size * 1.0001),
+                    axis=1)
+    keep = inside[pairs].any(axis=1)
+    pairs, outer = pairs[keep], outer[keep]
+
+    centre = lower + size / 2
+    crd = (crd - centre) / float(size.max()) + 0.5
+    segments = crd[pairs]
+    return segments[~outer], segments[outer]
+
+
+def _edges(mh):
+    """Return the edges of ``mh`` as node pairs, each once, and whether
+    each lies on a boundary face."""
+    fcnds = _body(mh.fcnds)
+    outer_face = _body(mh.fccls)[:, 1] < 0
+    edges, outer = [], []
+    for ifc, row in enumerate(fcnds):
+        nodes = row[1:1 + row[0]]
+        # A 2D face is one edge; a 3D face is a loop of them.
+        ends = (zip(nodes[:1], nodes[1:]) if 2 == len(nodes) else
+                zip(nodes, np.roll(nodes, -1)))
+        for one, other in ends:
+            edges.append((min(one, other), max(one, other)))
+            outer.append(outer_face[ifc])
+    if not edges:
+        return np.zeros((0, 2), dtype=int), np.zeros(0, dtype=bool)
+    edges, which = np.unique(np.array(edges), axis=0, return_inverse=True)
+    # A 3D edge sits in several face loops; it is outer when any of them
+    # is a boundary face.
+    flags = np.zeros(len(edges), dtype=bool)
+    np.logical_or.at(flags, which.ravel(), np.array(outer))
+    return edges, flags
 
 
 def _body(array):
