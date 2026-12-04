@@ -105,10 +105,10 @@ class PilotNamespaceTC(unittest.TestCase):
         self.assertIs(g['mgr'], self.mgr)
         self.assertIn('sc', g)
         self.assertIsNone(g['viewer'])
-        self.assertTrue(callable(g['show_mesh']))
+        self.assertTrue(callable(g['viewers']))
         self.assertTrue(callable(g['run_worker']))
         self.assertIn('mgr', banner)
-        self.assertIn('show_mesh(m)', banner)
+        self.assertIn('viewers()', banner)
 
     def test_help_lists_every_name_in_scope(self):
         from solvcon import apputil
@@ -129,24 +129,7 @@ class PilotNamespaceTC(unittest.TestCase):
         self.assertIs(g['probe'], probe)
         self.assertIs(g['mgr'], self.mgr)
         self.assertIn('a probe handle', banner)
-        self.assertIn('show_mesh(m)', banner)
-
-    @testing.requires_pilot
-    def test_show_mesh_opens_a_viewer(self):
-        from solvcon import apputil
-        apputil.install_pilot_namespace(self.mgr, self.env)
-        mh = solvcon.mesh.RectDomainMesher(nx=2, ny=1).make_mesh(
-            cell_type='quad')
-        viewer = self.env.globals['show_mesh'](mh)
-        self.assertIs(viewer.mesh, mh)
-        self.assertTrue(viewer.axis)
-        # The console draws like the menus, with every boundary group shown.
-        self.assertEqual(viewer.boundaries, list(range(mh.nbcs)))
-        self.assertEqual(self.env.globals['viewers'](), [viewer])
-        # An empty title asks the viewer for its default one.
-        self.assertEqual(viewer.windowTitle, "")
-        viewer = self.env.globals['show_mesh'](mh, title="my mesh")
-        self.assertEqual(viewer.windowTitle, "my mesh")
+        self.assertIn('viewers()', banner)
 
     def test_refresher_tracks_the_current_viewer(self):
         from solvcon import apputil
@@ -159,6 +142,7 @@ class PilotNamespaceTC(unittest.TestCase):
         viewer = self.mgr.add3DWidget()
         self.env.refresh_namespace()
         self.assertIs(self.env.globals['viewer'], viewer)
+        self.assertEqual([viewer], self.env.globals['viewers']())
 
 
 class HousekeepingTC(unittest.TestCase):

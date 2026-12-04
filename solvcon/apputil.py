@@ -189,12 +189,6 @@ def build_pilot_namespace(mgr):
     is a name-to-object dict to seed the namespace and ``entries`` is an
     ordered list of ``(name, description)`` for the banner.
     """
-    def show_mesh(m, title=None):
-        """Open a mesh in a fresh 3D viewer named title and return the
-        viewer.  Without a title the viewer takes the default title."""
-        from .pilot import visual
-        return visual.MeshDrawer(mgr).show(m, title=title)
-
     def viewers():
         """List the open 3D viewers."""
         return list(mgr.list3DWidgets())
@@ -202,14 +196,12 @@ def build_pilot_namespace(mgr):
     handles = {
         'mgr': mgr,
         'viewer': mgr.currentR3DWidget(),
-        'show_mesh': show_mesh,
         'viewers': viewers,
         'run_worker': run_worker,
     }
     entries = [
         ('mgr', 'the running pilot manager'),
         ('viewer', 'the current 3D viewer (or None)'),
-        ('show_mesh(m)', 'open a mesh in a fresh 3D viewer'),
         ('viewers()', 'list the open 3D viewers'),
         ('run_worker(f)', 'run f on a worker thread; returns a Future'),
         ('sc', 'the solvcon package'),

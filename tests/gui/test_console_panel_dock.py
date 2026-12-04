@@ -349,7 +349,7 @@ class ConsoleNoteTC(unittest.TestCase):
         block = _gui.controller.console_panel.run_python("help_pilot()")
         [label] = [label for label in block.findChildren(QLabel)
                    if "Handles in scope:" in label.text()]
-        self.assertIn("show_mesh(m)", label.text())
+        self.assertIn("viewers()", label.text())
         # Nothing of the list may fold away; help_pilot() is its last entry.
         self.assertIn("capture(target)", label.text())
         self.assertIn("help_pilot()", label.text().splitlines()[-1])
