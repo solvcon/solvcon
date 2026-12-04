@@ -223,7 +223,7 @@ class Naca4Sampler(object):
         world = self.world
 
         ptsx = points.x.ndarray
-        ptsy = points.x.ndarray
+        ptsy = points.y.ndarray
         segments = np.hypot(ptsx[:-1] - ptsx[1:],
                             ptsy[:-1] - ptsy[1:]) // spacing
         nsample = np.where(segments > 2, segments - 1, 2).astype(int)
