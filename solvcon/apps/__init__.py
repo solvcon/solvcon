@@ -14,10 +14,12 @@ problem-free, and an application with a GUI keeps its Qt modules behind the
 pilot toggle so the problem still runs headlessly.
 """
 
+from . import meshtool
 from . import obsrefl
 from . import shocktube
 
 __all__ = [
+    'meshtool',
     'obsrefl',
     'shocktube',
 ]
