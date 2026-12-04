@@ -6,6 +6,7 @@
 
 import os
 import unittest
+from unittest import mock
 
 from solvcon import testing
 
@@ -81,6 +82,16 @@ class MeshToolAppTC(unittest.TestCase):
                       window.caption.geometry().center().y())
         at = window.mapTo(viewport, head) * image.devicePixelRatio()
         self.assertNotEqual(QColor(255, 0, 0), image.pixelColor(at))
+
+    def test_a_failed_build_says_why_and_outlines_no_field(self):
+        self.app.open()
+        source = self.app.column.source.forms['rect']
+        failure = RuntimeError("Delaunay refinement did not converge")
+        with mock.patch.object(_source.RectangleSource, '_make',
+                               side_effect=failure):
+            self.assertFalse(self.app.controller.apply())
+        self.assertEqual([], source.invalid_fields())
+        self.assertEqual(str(failure), source.error_text())
 
     def test_a_long_row_keeps_the_card_width(self):
         self.app.open()
@@ -190,6 +201,19 @@ class MeshToolAppTC(unittest.TestCase):
         self.assert_carried(Qt.RightButton)
         self.app.window.view.resetCamera()
         self.assert_carried(Qt.LeftButton, Qt.ShiftModifier)
+
+    def test_apply_marks_what_is_wrong_and_keeps_the_mesh(self):
+        self.app.open()
+        control = self.app.controller
+        shown = control.document.mesh
+        source = self.app.column.source.forms['rect']
+        source.fields['x1'].setText("-1")
+        self.assertFalse(control.apply())
+        self.assertEqual(['x1'], source.invalid_fields())
+        self.assertIs(shown, control.document.mesh)
+        source.fields['x1'].setText("2")
+        self.assertTrue(control.apply())
+        self.assertEqual(2.0, control.document.source.x1)
 
     def test_the_list_holds_every_example_in_order(self):
         self.app.open()

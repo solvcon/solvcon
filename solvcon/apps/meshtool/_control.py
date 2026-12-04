@@ -50,14 +50,14 @@ class MeshController(object):
         window.key_pressed = column.key_pressed = self._on_key
         document.listeners.append(self._on_built)
 
-        source.show_kind('example')
+        source.show_kind('rect')
         column.card.show_results(None)
 
     def start(self):
-        """Show the mesh of the document, or build the default example
+        """Show the mesh of the document, or build the default rectangle
         into an empty one, once the window is on screen."""
         if self.document.mesh is None:
-            self.request(_source.ExampleSource())
+            self.request(_source.RectangleSource())
         else:
             self._show()
 
@@ -93,6 +93,11 @@ class MeshController(object):
     def open_gmsh(self, path):
         """Build and show the Gmsh file at ``path``."""
         return self.request(_source.GmshSource(path=path))
+
+    def apply(self):
+        """Build what the form of the kind picked holds."""
+        form = self.column.source.form()
+        return self.request(*form.read())
 
     def _on_built(self, entry):
         source = entry.source
@@ -137,10 +142,15 @@ class MeshController(object):
         view.fitCameraToScene()
 
     def _on_key(self, event):
-        # Escape frames the mesh again.
-        if Qt.Key_Escape != event.key() or self.view is None:
+        # Escape frames the mesh again; Return applies a form that waits
+        # for Apply.
+        if Qt.Key_Escape == event.key() and self.view is not None:
+            self.view.fitCameraToScene()
+        elif event.key() in (Qt.Key_Return, Qt.Key_Enter) and \
+                not self.column.source.form().BUILDS_ON_PICK:
+            self.apply()
+        else:
             return False
-        self.view.fitCameraToScene()
         event.accept()
         return True
 
