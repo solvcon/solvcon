@@ -13,9 +13,11 @@
 # Build with ``make html`` from the doc/ directory.  Run ``make doxygen``
 # first if you want the C++ API pages populated.
 
+import glob
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 from docutils import nodes
 from sphinx import addnodes
@@ -243,7 +245,39 @@ class _BreatheRefidResolver(SphinxPostTransform):
                 node.replace_self(results[0][1])
 
 
+# -- Drop the members Doxygen copies into a template specialization ----------
+
+# Doxygen copies a member that a primary class template declares into a
+# specialization lacking it, and keeps the id of the primary's member: the
+# primary RTreeValueOps declares calc_group_bound_box, which the ShapeEntry
+# specialization does not.  Breathe renders both compounds on one group page,
+# so the shared id fails the -W build with "Duplicate ID".  A member Doxygen
+# genuinely places in a class carries an id that starts with the class id, so
+# prune the members that do not before breathe reads the XML.
+
+
+def _prune_foreign_doxygen_members(app):
+    xmldir = os.path.join(app.confdir, breathe_projects["solvcon"])
+    for kind in ("class", "struct", "union"):
+        for path in glob.glob(os.path.join(xmldir, kind + "*.xml")):
+            tree = ET.parse(path)
+            changed = False
+            for compound in tree.iter("compounddef"):
+                prefix = compound.get("id", "") + "_1"
+                for section in compound.findall("sectiondef"):
+                    foreign = [m for m in section.findall("memberdef")
+                               if not m.get("id", "").startswith(prefix)]
+                    for member in foreign:
+                        section.remove(member)
+                    if foreign and section.find("memberdef") is None:
+                        compound.remove(section)
+                    changed = changed or bool(foreign)
+            if changed:
+                tree.write(path, encoding="UTF-8", xml_declaration=True)
+
+
 def setup(app):
+    app.connect("builder-inited", _prune_foreign_doxygen_members)
     app.connect("env-get-updated", _number_figures_per_page, priority=900)
     app.connect("missing-reference", _resolve_qt_reference)
     app.add_post_transform(_BreatheRefidResolver)
