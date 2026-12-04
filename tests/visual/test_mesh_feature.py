@@ -10,13 +10,11 @@ import solvcon
 from solvcon import testing
 
 
-@testing.requires_pilot
 class SampleMeshTC(unittest.TestCase):
-    """The non-GUI sample-mesh data class and its name discovery."""
+    """The sample-mesh data class and its name discovery, without Qt."""
 
     def setUp(self):
-        from solvcon.pilot.visual import _mesh
-        self.samples = _mesh.SampleMesh()
+        self.samples = solvcon.mesh.sample.SampleMesh()
 
     def test_every_discovered_name_builds_a_mesh(self):
         for name in self.samples.names():
@@ -122,9 +120,8 @@ class MeshDrawerTC(unittest.TestCase):
         self.assertEqual(self.mgr.viewers, [first, second])
 
     def test_given_viewer_drops_the_old_boundaries(self):
-        from solvcon.pilot import visual
         w = self.drawer.show(self.mh)
-        tri = visual.SampleMesh().make('triangle')
+        tri = solvcon.mesh.sample.SampleMesh().make('triangle')
         w.calls.clear()
         self.assertIs(self.drawer.show(tri, viewer=w), w)
         self.assertEqual(self.mgr.viewers, [w])
@@ -170,7 +167,7 @@ class MeshSummaryTC(unittest.TestCase):
         return mgr.messages[-1]
 
     def test_unnamed_boundary_group_is_called_by_index(self):
-        mh = self.visual.SampleMesh().make('triangle')
+        mh = solvcon.mesh.sample.SampleMesh().make('triangle')
         self.assertEqual(
             self._summary(mh, "triangle"),
             f"triangle: 3 cells, {mh.nedge} edges\n"
@@ -212,7 +209,7 @@ class MeshFeatureDrawTC(unittest.TestCase):
     def test_every_sample_entry_opens_a_viewer_of_its_mesh(self):
         from solvcon.pilot import visual
         feature = visual.SampleMeshFeature(mgr=self.mgr)
-        samples = visual.SampleMesh()
+        samples = solvcon.mesh.sample.SampleMesh()
         entries = feature.mesh_sample_dialog_entries()
         self.assertEqual(len(entries), len(samples.names()))
         for (_cat, label, _tip, func), name in zip(entries, samples.names()):
@@ -241,7 +238,7 @@ class MeshFeatureDrawTC(unittest.TestCase):
         drawer = visual.MeshDrawer(self.mgr)
         viewer = drawer.draw(_make_rectangle(), "quad")
         before = self._nwindow()
-        tri = visual.SampleMesh().make('triangle')
+        tri = solvcon.mesh.sample.SampleMesh().make('triangle')
         self.assertIs(drawer.draw(tri, "triangle", viewer=viewer), viewer)
         self.assertEqual(before, self._nwindow())
         self.assertEqual(viewer.mesh.ncell, tri.ncell)

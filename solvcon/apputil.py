@@ -206,14 +206,14 @@ def build_pilot_namespace(mgr):
     def load_mesh(name):
         """Build a built-in sample mesh, show it in a fresh 3D viewer, and
         return the viewer.  Call sample_meshes() for the available names."""
-        from .pilot import visual
-        return show_mesh(visual.SampleMesh().make(name),
-                         title=visual.SampleMesh.title(name))
+        from .mesh import sample
+        return show_mesh(sample.SampleMesh().make(name),
+                         title=sample.SampleMesh.title(name))
 
     def sample_meshes():
         """List the names of the built-in sample meshes."""
-        from .pilot import visual
-        return list(visual.SampleMesh.names())
+        from .mesh import sample
+        return list(sample.SampleMesh.names())
 
     viewer = mgr.currentR3DWidget()
     handles = {

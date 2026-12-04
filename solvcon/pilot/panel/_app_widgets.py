@@ -307,10 +307,15 @@ class Styled(_style.PaletteStyle):
 
 class ElidedLabel(QLabel):
     """A one-line label that elides its text to the room it gets, and
-    keeps the whole of it in the tip."""
+    keeps the whole of it in the tip.
 
-    def __init__(self, parent=None):
+    :param mode: Where the text gives way, a ``Qt.TextElideMode``; a path
+        reads best with ``Qt.ElideMiddle``, which keeps its file name.
+    """
+
+    def __init__(self, parent=None, mode=Qt.ElideRight):
         super().__init__(parent)
+        self._mode = mode
         #: The text before eliding.
         self.full_text = ""
         #: A text as wide as the least the label shows of its text.
@@ -351,7 +356,7 @@ class ElidedLabel(QLabel):
 
     def _elide(self):
         self.setText(self.fontMetrics().elidedText(
-            self.full_text, Qt.ElideRight,
+            self.full_text, self._mode,
             max(0, self.contentsRect().width())))
 
 
