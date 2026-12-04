@@ -105,14 +105,10 @@ class PilotNamespaceTC(unittest.TestCase):
         self.assertIs(g['mgr'], self.mgr)
         self.assertIn('sc', g)
         self.assertIsNone(g['viewer'])
-        self.assertIsNone(g['mesh'])
         self.assertTrue(callable(g['show_mesh']))
-        self.assertTrue(callable(g['load_mesh']))
-        self.assertTrue(callable(g['sample_meshes']))
         self.assertTrue(callable(g['run_worker']))
         self.assertIn('mgr', banner)
         self.assertIn('show_mesh(m)', banner)
-        self.assertIn('load_mesh(name)', banner)
 
     def test_help_lists_every_name_in_scope(self):
         from solvcon import apputil
@@ -147,7 +143,6 @@ class PilotNamespaceTC(unittest.TestCase):
         # The console draws like the menus, with every boundary group shown.
         self.assertEqual(viewer.boundaries, list(range(mh.nbcs)))
         self.assertEqual(self.env.globals['viewers'](), [viewer])
-        self.assertEqual(self.env.globals['meshes'](), [mh])
         # An empty title asks the viewer for its default one.
         self.assertEqual(viewer.windowTitle, "")
         viewer = self.env.globals['show_mesh'](mh, title="my mesh")
@@ -161,36 +156,9 @@ class PilotNamespaceTC(unittest.TestCase):
         self.assertIsNone(self.env.globals['viewer'])
         # Opening a viewer must be reflected on the next refresh, not stay
         # stale at the value captured when the namespace was seeded.
-        sentinel = object()
-        self.mgr.add3DWidget().updateMesh(sentinel)
+        viewer = self.mgr.add3DWidget()
         self.env.refresh_namespace()
-        self.assertIs(self.env.globals['mesh'], sentinel)
-
-    @testing.requires_pilot
-    def test_sample_meshes_lists_the_known_names(self):
-        from solvcon import apputil
-        apputil.install_pilot_namespace(self.mgr, self.env)
-        names = self.env.globals['sample_meshes']()
-        self.assertIn('tetrahedron', names)
-        self.assertIn('3dmix', names)
-
-    @testing.requires_pilot
-    def test_load_mesh_shows_a_named_sample(self):
-        from solvcon import apputil
-        apputil.install_pilot_namespace(self.mgr, self.env)
-        viewer = self.env.globals['load_mesh']('tetrahedron')
-        # A real StaticMesh is built and opened in a fresh viewer.
-        self.assertEqual(viewer.mesh.ndim, 3)
-        self.assertTrue(viewer.axis)
-        self.assertEqual(viewer.windowTitle, "Sample: tetrahedron")
-        self.assertEqual(self.env.globals['viewers'](), [viewer])
-
-    @testing.requires_pilot
-    def test_load_mesh_rejects_an_unknown_name(self):
-        from solvcon import apputil
-        apputil.install_pilot_namespace(self.mgr, self.env)
-        with self.assertRaises(AttributeError):
-            self.env.globals['load_mesh']('no_such_mesh')
+        self.assertIs(self.env.globals['viewer'], viewer)
 
 
 class HousekeepingTC(unittest.TestCase):

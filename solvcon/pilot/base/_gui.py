@@ -125,7 +125,6 @@ class _Controller(metaclass=_Singleton):
         self.apps = {}
         self._app_factories = {}
         self.app_shelf = _AppShelf(self)
-        self.sample_mesh = None
         self.mesh_style_status = None
         self.painter = None
         self.canvas = None

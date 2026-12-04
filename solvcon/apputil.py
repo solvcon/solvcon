@@ -199,43 +199,18 @@ def build_pilot_namespace(mgr):
         """List the open 3D viewers."""
         return list(mgr.list3DWidgets())
 
-    def meshes():
-        """List the meshes currently loaded in the 3D viewers."""
-        return [w.mesh for w in mgr.list3DWidgets() if w.mesh is not None]
-
-    def load_mesh(name):
-        """Build a built-in sample mesh, show it in a fresh 3D viewer, and
-        return the viewer.  Call sample_meshes() for the available names."""
-        from .mesh import sample
-        return show_mesh(sample.SampleMesh().make(name),
-                         title=sample.SampleMesh.title(name))
-
-    def sample_meshes():
-        """List the names of the built-in sample meshes."""
-        from .mesh import sample
-        return list(sample.SampleMesh.names())
-
-    viewer = mgr.currentR3DWidget()
     handles = {
         'mgr': mgr,
-        'viewer': viewer,
-        'mesh': None if viewer is None else viewer.mesh,
+        'viewer': mgr.currentR3DWidget(),
         'show_mesh': show_mesh,
         'viewers': viewers,
-        'meshes': meshes,
-        'load_mesh': load_mesh,
-        'sample_meshes': sample_meshes,
         'run_worker': run_worker,
     }
     entries = [
         ('mgr', 'the running pilot manager'),
         ('viewer', 'the current 3D viewer (or None)'),
-        ('mesh', 'the current mesh (or None)'),
         ('show_mesh(m)', 'open a mesh in a fresh 3D viewer'),
         ('viewers()', 'list the open 3D viewers'),
-        ('meshes()', 'list the loaded meshes'),
-        ('load_mesh(name)', 'show a built-in sample mesh by name'),
-        ('sample_meshes()', 'list the built-in sample-mesh names'),
         ('run_worker(f)', 'run f on a worker thread; returns a Future'),
         ('sc', 'the solvcon package'),
     ]
@@ -243,9 +218,7 @@ def build_pilot_namespace(mgr):
 
 
 def _refresh_pilot_namespace(mgr, namespace):
-    viewer = mgr.currentR3DWidget()
-    namespace['viewer'] = viewer
-    namespace['mesh'] = None if viewer is None else viewer.mesh
+    namespace['viewer'] = mgr.currentR3DWidget()
 
 
 def format_banner(entries):
