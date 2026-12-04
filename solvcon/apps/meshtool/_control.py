@@ -16,8 +16,9 @@ __all__ = [
 
 
 class MeshController(object):
-    """Ask the document for builds, and show the document in the window
-    and the column after every build, whoever asked for it.
+    """Ask the document for the builds the column requests, and show the
+    document in the window and the column after every build, whoever
+    asked for it.
 
     Every build goes through :meth:`request`; the document tells
     :meth:`_on_built` how it went.  Neither knows a kind of source.
@@ -28,17 +29,28 @@ class MeshController(object):
         a mesh it already holds shows at once.
     :param title_changed: Called with the window title on a build, or
         None.
+    :param pick_file: Called with a path when Browse is pressed; it
+        returns the picked path or an empty string.  None leaves Browse
+        doing nothing.
     """
 
-    def __init__(self, window, column, document, title_changed=None):
+    def __init__(self, window, column, document, title_changed=None,
+                 pick_file=None):
         self.window = window
         self.column = column
         self.document = document
         self._title_changed = title_changed
 
+        source = column.source
+        source.kind_picked = self._on_kind
+        for kind, form in source.forms.items():
+            form.requested = self.request
+            form.show(document.latest(kind))
+        source.forms['gmsh'].pick_file = pick_file
         window.key_pressed = column.key_pressed = self._on_key
         document.listeners.append(self._on_built)
 
+        source.show_kind('example')
         column.card.show_results(None)
 
     def start(self):
@@ -59,13 +71,19 @@ class MeshController(object):
         """The 3D view of the window, or None."""
         return self.window.view
 
-    def request(self, source):
-        """Build a source into the document.  This is the one way a build
-        starts, so a build that runs elsewhere later replaces this call.
+    def request(self, source, errors=None):
+        """Build a source into the document, unless a form field could not
+        hold its text.  This is the one way a build starts, so a build that
+        runs elsewhere later replaces this call.
 
         :param source: A source of :mod:`._source`.
+        :param errors: ``{field: message}`` of the fields of the form that
+            no source can hold, or None.
         :return: Whether the build succeeded.
         """
+        if errors:
+            self.column.source.forms[source.KIND].show_errors(errors)
+            return False
         return not self.document.build(source).error
 
     def show_example(self, name):
@@ -77,14 +95,23 @@ class MeshController(object):
         return self.request(_source.GmshSource(path=path))
 
     def _on_built(self, entry):
-        # A failed build keeps the mesh shown and says why on the card.
+        source = entry.source
+        form = self.column.source.forms[source.KIND]
         if entry.error:
+            # A source that passed its checks failed in the build itself.
+            form.show_errors(source.check() or {'build': entry.error})
             self._show_summary()
             return
+        form.show_errors({})
         self._show()
 
     def _show(self):
-        self._draw(self.document.mesh)
+        document = self.document
+        self._draw(document.mesh)
+        source = self.column.source
+        for form in source.forms.values():
+            form.show_built(document.source)
+        source.show_kind(document.source.KIND)
         self._show_summary()
 
     def _show_summary(self):
@@ -116,5 +143,12 @@ class MeshController(object):
         self.view.fitCameraToScene()
         event.accept()
         return True
+
+    def _on_kind(self, kind):
+        form = self.column.source.forms[kind]
+        source, errors = form.read()
+        # A kind that builds on a pick shows its last mesh, if it has one.
+        if form.BUILDS_ON_PICK and not errors and not source.check():
+            self.request(source)
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

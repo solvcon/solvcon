@@ -5,6 +5,7 @@
 """The pilot feature of the mesh tool."""
 
 from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QFileDialog
 
 from ...pilot import base
 
@@ -63,7 +64,7 @@ class MeshToolApp(base.PilotFeature):
         self.column = _column.ControlColumn()
         self.controller = _control.MeshController(
             self.window, self.column, self.document,
-            title_changed=self._set_title)
+            title_changed=self._set_title, pick_file=self._pick_file)
         self.subwindow = self._mgr.addSubWindow(self.window)
         self.detacher = base.setup_app_subwindow(self.subwindow, self._mgr,
                                                  self.app_config)
@@ -86,6 +87,11 @@ class MeshToolApp(base.PilotFeature):
     def _frame(self):
         if self.window is not None and self.window.view is not None:
             self.window.view.fitCameraToScene()
+
+    def _pick_file(self, start):
+        path, _ = QFileDialog.getOpenFileName(
+            self.window, "Open Gmsh file", start, "Gmsh files (*.msh)")
+        return path
 
     def _set_title(self, title):
         if self.subwindow is not None:

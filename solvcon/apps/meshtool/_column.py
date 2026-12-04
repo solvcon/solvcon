@@ -10,6 +10,8 @@ from PySide6.QtGui import QColor
 from ... import pilot
 from ...pilot import _style, panel
 
+from . import _forms
+
 __all__ = [
     'ControlColumn',
     'SummaryCard',
@@ -71,9 +73,12 @@ class SummaryCard(panel.ResultsCard):
 
 
 class ControlColumn(panel.ControlColumn):
-    """The control column: the summary card of the mesh shown."""
+    """The control column: the summary card over where the mesh comes
+    from."""
 
     def __init__(self, parent=None):
-        super().__init__(SummaryCard(), (), parent=parent)
+        self.source = _forms.SourceGroup()
+        super().__init__(SummaryCard(), (self.source,),
+                         self.source, parent)
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:
