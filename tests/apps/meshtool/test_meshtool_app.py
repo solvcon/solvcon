@@ -1,0 +1,177 @@
+# Copyright (c) 2026, solvcon team <contact@solvcon.net>
+# BSD 3-Clause License, see COPYING
+
+
+"""The mesh tool wired into a pilot that is not on screen."""
+
+import os
+import unittest
+
+from solvcon import testing
+
+try:
+    from solvcon import pilot
+    if pilot.enable:
+        from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+        from PySide6.QtGui import QColor, QMouseEvent, QPalette
+        from PySide6.QtWidgets import QApplication, QWidget
+        from solvcon.apps.meshtool import _app, _document, _source
+except ImportError:
+    pilot = None
+
+DATA = os.path.join(os.path.dirname(__file__), os.pardir, os.pardir, "data")
+
+
+def _delete_later_now():
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@testing.requires_pilot
+class MeshToolAppTC(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mgr = pilot.RManager.instance.setUp()
+        cls.app_config = pilot.panel.AppConfig(mgr=cls.mgr)
+        cls.app_config.populate_menu()
+        cls.app = _app.MeshToolApp(mgr=cls.mgr, app_config=cls.app_config)
+        cls.app.populate_menu()
+
+    def setUp(self):
+        self.area = self.mgr.mdiArea
+        self.area.closeAllSubWindows()
+        QApplication.processEvents()
+        # Each test opens on the default mesh, not on the last test's.
+        self.app.document = _document.MeshDocument()
+
+    def tearDown(self):
+        self.app.close()
+        self.area.closeAllSubWindows()
+        QApplication.processEvents()
+        _delete_later_now()
+
+    def test_the_window_detaches_like_every_app_window(self):
+        self.app.open()
+        self.assertIsNotNone(self.app.detacher)
+        first = self.app.subwindow.systemMenu().actions()[0]
+        self.assertEqual("Detach to Own Window", first.text())
+
+    def test_the_window_hides_the_one_behind(self):
+        behind = QWidget()
+        behind.setAutoFillBackground(True)
+        palette = behind.palette()
+        palette.setColor(QPalette.Window, QColor(255, 0, 0))
+        behind.setPalette(palette)
+        self.mgr.addSubWindow(behind).showMaximized()
+        self.app.open()
+        QApplication.processEvents()
+        viewport = self.area.viewport()
+        # The grab lays the window out, so the head is measured after it.
+        image = viewport.grab().toImage()
+        window = self.app.window
+        # Right of the caption text, where no child paints.
+        head = QPoint(window.width() // 2,
+                      window.caption.geometry().center().y())
+        at = window.mapTo(viewport, head) * image.devicePixelRatio()
+        self.assertNotEqual(QColor(255, 0, 0), image.pixelColor(at))
+
+    def test_a_warning_reads_apart_from_an_error(self):
+        self.app.open()
+        control, note = self.app.controller, self.app.column.card._note
+
+        def ink():
+            QApplication.processEvents()
+            note.ensurePolished()
+            return note.palette().color(QPalette.WindowText)
+
+        # The examples name no boundary, which the checks warn about.
+        self.assertTrue(control.show_example('3dmix'))
+        warn = ink()
+        self.assertFalse(control.open_gmsh(os.path.join(DATA, "nope.msh")))
+        self.assertNotEqual(warn, ink())
+
+    def test_a_reopened_window_shows_the_last_mesh(self):
+        self.app.open()
+        self.assertTrue(self.app.controller.show_example('3dmix'))
+        self.app.close()
+        QApplication.processEvents()
+        _delete_later_now()
+        self.app.open()
+        self.assertEqual(3, self.app.window.view.mesh.ndim)
+        self.assertEqual("Four cell shapes", self.app.window.caption.text())
+        self.assertEqual("Mesh tool: Four cell shapes",
+                         self.app.subwindow.windowTitle())
+
+    def test_a_second_open_brings_the_same_window_back(self):
+        self.app.open()
+        first = self.app.subwindow
+        self.app.open()
+        self.assertIs(first, self.app.subwindow)
+        self.assertEqual("Mesh tool",
+                         self.mgr.menu_model.action("app.meshtool").text())
+
+    def test_a_build_from_the_document_shows_in_the_window(self):
+        self.app.open()
+        # What a build from the console does.
+        self.app.document.build(_source.ExampleSource(name='3dmix'))
+        self.assertEqual(3, self.app.window.view.mesh.ndim)
+        self.assertEqual("Four cell shapes", self.app.window.caption.text())
+        self.assertIn("built in", self.app.window.status.text())
+
+    def test_sources_build_into_the_one_view(self):
+        self.app.open()
+        control = self.app.controller
+        count = len(self.area.subWindowList())
+        self.assertTrue(control.show_example('3dmix'))
+        self.assertEqual(3, control.document.mesh.ndim)
+        self.assertTrue(control.open_gmsh(os.path.join(DATA,
+                                                       "rectangle.msh")))
+        self.assertIn("unnamed", self.app.column.card.note())
+        self.assertEqual(count, len(self.area.subWindowList()))
+
+    def _drag(self, start, end, button, modifiers):
+        widget = self.app.window.domain.widget
+
+        def send(kind, at, pressed):
+            at = QPointF(at)
+            QApplication.postEvent(widget, QMouseEvent(
+                kind, at, widget.mapToGlobal(at), button, pressed,
+                modifiers))
+            QApplication.processEvents()
+
+        send(QEvent.MouseButtonPress, start, button)
+        send(QEvent.MouseMove, (start + end) / 2, button)
+        send(QEvent.MouseMove, end, button)
+        send(QEvent.MouseButtonRelease, end, Qt.NoButton)
+
+    def assert_carried(self, button, modifiers=None):
+        if modifiers is None:
+            modifiers = Qt.NoModifier
+        view, widget = self.app.window.view, self.app.window.domain.widget
+        start = QPoint(widget.width() // 2, widget.height() // 2)
+        end = start + QPoint(40, 25)
+        grabbed = view.pickCell(start.x(), start.y())['point']
+        self._drag(start, end, button, modifiers)
+        landed = view.pickCell(end.x(), end.y())['point']
+        for a, b in zip(grabbed, landed):
+            self.assertAlmostEqual(a, b, places=3)
+
+    def test_a_2d_drag_carries_the_grabbed_point(self):
+        self.app.open()
+        self.assertTrue(self.app.controller.open_gmsh(
+            os.path.join(DATA, "rectangle.msh")))
+        QApplication.processEvents()
+        self.assert_carried(Qt.LeftButton)
+
+    def test_a_3d_pan_carries_the_grabbed_point(self):
+        self.app.open()
+        # The default sample is 2D; the 3D one after it orbits.
+        self.assertTrue(self.app.controller.show_example('3dmix'))
+        QApplication.processEvents()
+        self.assertEqual("orbit", self.app.window.view.cameraMode)
+        self.assert_carried(Qt.RightButton)
+        self.app.window.view.resetCamera()
+        self.assert_carried(Qt.LeftButton, Qt.ShiftModifier)
+
+
+# vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:
