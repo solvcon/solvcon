@@ -119,15 +119,12 @@ class _Controller(metaclass=_Singleton):
         # Windows may "exited with code -1073740791."
         self._rmgr = None
         self._built = False
-        self.mesh_sample_dialog = None
-        self.gmsh_dialog = None
         self.svg_dialog = None
         self.tree_panel = None
         self.app_config = None
         self.apps = {}
         self._app_factories = {}
         self.app_shelf = _AppShelf(self)
-        self.sample_mesh = None
         self.mesh_style_status = None
         self.painter = None
         self.canvas = None
@@ -207,14 +204,10 @@ class _Controller(metaclass=_Singleton):
         # their toggles under the "View/Panels" path.
         self._rmgr.menu_model.menu("View/Panels", weight=0)
 
-        self.gmsh_dialog = visual.GmshFileDialog(mgr=self._rmgr)
         self.svg_dialog = canvas.SVGFileDialog(mgr=self._rmgr)
-        self.sample_mesh = visual.SampleMeshFeature(mgr=self._rmgr)
         self.mesh_style_status = visual.MeshStyleStatus(mgr=self._rmgr)
         self.tree_panel = panel.TreePanel(
             mgr=self._rmgr, style_status=self.mesh_style_status)
-        self.mesh_sample_dialog = visual.SampleMeshDialog(
-            mgr=self._rmgr, entries=self._mesh_sample_dialog_entries())
         self.painter = _painter.Painter(mgr=self._rmgr)
         self.canvas = canvas.Canvas(mgr=self._rmgr, painter=self.painter)
         self.save_2d_canvas = canvas.Save2DCanvasDialog(mgr=self._rmgr)
@@ -258,22 +251,13 @@ class _Controller(metaclass=_Singleton):
             self.benchmark.showNormal()
         self._rmgr.mdiArea.setActiveSubWindow(self.benchmark)
 
-    def _mesh_sample_dialog_entries(self):
-        """Every example mesh as ``(category, label, tip, func)``, in menu
-        order, gathered from the sample features for the sample dialog.  The
-        features stay live so the dialog can invoke their bound methods.
-        """
-        return self.sample_mesh.mesh_sample_dialog_entries()
-
     def populate_menu(self):
         wm = self._rmgr
 
-        self.gmsh_dialog.populate_menu()
         self.svg_dialog.populate_menu()
         self.save_2d_canvas.populate_menu()
         self.tree_panel.populate_menu()
         self.painter.populate_menu()
-        self.mesh_sample_dialog.populate_menu()
         self.mesh_style_status.populate_menu()
         self.canvas.populate_menu()
         self.openprofiledata.populate_menu()
