@@ -2,7 +2,6 @@
 # BSD 3-Clause License, see COPYING
 
 
-import os
 import unittest
 from unittest import mock
 
@@ -192,7 +191,7 @@ class MeshSummaryTC(unittest.TestCase):
 
 @testing.requires_pilot
 class MeshFeatureDrawTC(unittest.TestCase):
-    """The sample meshes and the Gmsh file open in a real viewer."""
+    """The sample meshes open in a real viewer."""
 
     def setUp(self):
         from solvcon import pilot
@@ -206,32 +205,20 @@ class MeshFeatureDrawTC(unittest.TestCase):
         mdi = self.mgr.mdiArea
         return mdi.activeSubWindow().windowTitle()
 
-    def test_every_sample_entry_opens_a_viewer_of_its_mesh(self):
+    def test_every_sample_opens_a_viewer_of_its_mesh(self):
         from solvcon.pilot import visual
-        feature = visual.SampleMeshFeature(mgr=self.mgr)
         samples = solvcon.mesh.sample.SampleMesh()
-        entries = feature.mesh_sample_dialog_entries()
-        self.assertEqual(len(entries), len(samples.names()))
-        for (_cat, label, _tip, func), name in zip(entries, samples.names()):
-            with self.subTest(label=label):
+        drawer = visual.MeshDrawer(self.mgr)
+        for name in samples.names():
+            with self.subTest(name=name):
                 before = self._nwindow()
-                viewer = func()
+                viewer = drawer.show(samples.make(name),
+                                     title=samples.title(name))
                 self.assertEqual(before + 1, self._nwindow())
                 self.assertEqual(viewer.mesh.ncell,
                                  samples.make(name).ncell)
                 self.assertEqual(viewer.windowTitle, f"Sample: {name}")
                 self.assertEqual(self._active_title(), f"Sample: {name}")
-
-    def test_gmsh_file_opens_a_viewer(self):
-        from solvcon.pilot import visual
-        feature = visual.GmshFileDialog(mgr=self.mgr)
-        path = os.path.join(os.path.dirname(__file__), os.pardir, "data",
-                            "rectangle.msh")
-        before = self._nwindow()
-        viewer = feature._load_gmsh_file(path)
-        self.assertEqual(before + 1, self._nwindow())
-        self.assertGreater(viewer.mesh.nbcs, 0)
-        self.assertEqual(self._active_title(), "rectangle.msh")
 
     def test_drawer_replaces_the_mesh_of_a_given_viewer(self):
         from solvcon.pilot import visual

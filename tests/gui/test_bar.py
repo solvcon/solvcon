@@ -16,8 +16,8 @@ try:
 except ImportError:
     pilot = None
 
-BUILTINS = ["File", "Edit", "View", "App", "Mesh", "Canvas", "Profiling",
-            "Track", "Window"]
+BUILTINS = ["File", "Edit", "View", "App", "Canvas", "Profiling", "Track",
+            "Window"]
 
 
 @testing.requires_live_window
@@ -26,15 +26,18 @@ class BarStructureTC(unittest.TestCase):
         mgr = _gui.controller.build()
         model = mgr.menu_model
 
-        # The eight built-in menus keep their declared order. Other tests may
+        # The built-in menus keep their declared order. Other tests may
         # append scratch menus to the shared singleton, so filter to these.
         bar = [a.text() for a in mgr.mainWindow.menuBar().actions()]
         self.assertEqual([t for t in bar if t in BUILTINS], BUILTINS)
 
+        # The Mesh menu is gone; asking the model for it would create it.
+        self.assertNotIn("Mesh", bar)
+        self.assertIsNotNone(model.action("app.meshtool"))
+        self.assertIn("Mesh tool",
+                      [a.text() for a in model.menu("App").actions()])
+
         # A known feature item lands under its intended path and id.
-        self.assertIsNotNone(model.action("mesh.sample_dialog"))
-        self.assertIn("Sample mesh dialog",
-                      [a.text() for a in model.menu("Mesh").actions()])
         self.assertIsNotNone(model.action("file.save_2d_canvas"))
         self.assertIn("Save 2D canvas",
                       [a.text() for a in model.menu("File").actions()])

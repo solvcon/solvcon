@@ -499,7 +499,7 @@ void RManager::setUpMenu()
     m_menuModel->menu("Edit", 10);
     m_menuModel->menu("View", 20);
     m_menuModel->menu("App", 30);
-    m_menuModel->menu("Mesh", 40);
+    // Weight 40 is kept for the mesh-operations menu.
     m_menuModel->menu("Canvas", 50);
     m_menuModel->menu("Profiling", 60);
     m_menuModel->menu("Track", 65);
