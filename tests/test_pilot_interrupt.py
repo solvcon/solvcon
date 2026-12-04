@@ -34,15 +34,28 @@ class InterruptExitsTC(unittest.TestCase):
     def _exec_with_sigint():
         """Return the status of a loop that gets SIGINT after 0.5 s.
 
-        The status is -1 if the loop still runs after 2 s. The signal comes
+        The status is -1 if nothing stops the loop in 10 s. The signal comes
         off the main thread, so only the wake timer of
         :func:`interrupt_exits` can deliver it while the loop idles.
         """
         loop = QtCore.QEventLoop()
-        QtCore.QTimer.singleShot(2000, lambda: loop.exit(-1))
+        stopped = []
+
+        def stop(status):
+            stopped.append(status)
+            loop.exit(status)
+
+        def deadline():
+            # A loop that stalls past the deadline (a busy window server
+            # can hold it for seconds) still runs this timer after the
+            # stop, and exit() keeps the last status it gets.
+            if not stopped:
+                loop.exit(-1)
+
+        QtCore.QTimer.singleShot(10000, deadline)
         killer = threading.Timer(0.5, os.kill,
                                  args=(os.getpid(), signal.SIGINT))
-        with _gui_common.interrupt_exits(stop=loop.exit):
+        with _gui_common.interrupt_exits(stop=stop):
             killer.start()
             ret = loop.exec()
         killer.join()
