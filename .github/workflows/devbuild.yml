@@ -150,16 +150,17 @@ jobs:
           # takes RelWithDebInfo, which is what a bare `make` configures and
           # what no other job on a pull request builds; ubuntu and the
           # devbuild_windows job cover Release. Parallelism follows the host as well:
-          # ubuntu-24.04 has 4 virtual cores and 16 GB, while macos-26 has 3
+          # an ubuntu runner has 4 virtual cores and 16 GB, while macos-26 has 3
           # cores and 7 GB, where a third compiler swaps until the job hits
           # its timeout.
+          #
+          # 24.04 keeps a build beside 26.04. nightly_profiling reads its
+          # ccache key, so only 26.04 takes a ccache_tag.
           include:
             - os: ubuntu-24.04
               cmake_build_type: Release
               build_metal: OFF
               make_parallel: -j4
-            # The Ubuntu 26.04 LTS trial runs beside 24.04 (#1594). Its
-            # ccache_tag keeps its cache apart from the 24.04 one.
             - os: ubuntu-26.04
               cmake_build_type: Release
               build_metal: OFF

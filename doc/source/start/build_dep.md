@@ -66,14 +66,15 @@ build because its own `cmake` is new enough.
   Its `libexpat` is too old for CPython 3.14's test suite, which the
   profile-guided build runs, so CPython is built with its bundled expat
   there.
-- Ubuntu 24.04 (`ubuntu2404`) is the CI platform: GCC 16 from the toolchain
-  PPA, LLVM 22 from apt.llvm.org, and CMake built by the `BASE` section
-  because apt's 3.28 is below solvcon's minimum.
-- Ubuntu 26.04 (`ubuntu2604`) carries GCC 16 and a new enough CMake in its
-  own archive, so there is no toolchain PPA and the `BASE` section uses the
-  system `cmake`. LLVM 22 still comes from apt.llvm.org, because the
-  archive's 22.1.2 libclang crashes shiboken during the PySide6 build. Its
-  desktop is Wayland only, so Qt also builds the `qtwayland` plugin there.
+- Ubuntu 24.04 (`ubuntu2404`): GCC 16 from the toolchain PPA, LLVM 22 from
+  apt.llvm.org, and CMake built by the `BASE` section because apt's 3.28 is
+  below solvcon's minimum.
+- Ubuntu 26.04 (`ubuntu2604`) is the CI platform. It carries GCC 16 and a new
+  enough CMake in its own archive, so there is no toolchain PPA and the
+  `BASE` section uses the system `cmake`. LLVM 22 still comes from
+  apt.llvm.org, because the archive's 22.1.2 libclang crashes shiboken
+  during the PySide6 build. Its desktop is Wayland only, so Qt also builds
+  the `qtwayland` plugin there.
 - macOS 26 (`macos26`) builds with Apple clang from the Command Line Tools;
   Homebrew supplies `gfortran` (via `gcc`), `openblas`, and `xz`, and the Qt
   section downloads Qt's prebuilt libclang for shiboken.
