@@ -2,8 +2,8 @@
 # BSD 3-Clause License, see COPYING
 
 
-"""The group of the mesh tool column that says where the mesh comes
-from.
+"""The groups of the mesh tool column: where the mesh comes from, and
+what the view draws.
 
 Each kind of source has one form, listed once in :data:`KINDS`; the
 Source group shows the form of the kind picked."""
@@ -13,12 +13,13 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QHBoxLayout,
                                QPushButton, QRadioButton, QVBoxLayout,
                                QWidget)
 
-from ...pilot import panel
+from ...pilot import panel, visual
 
 from . import _examples
 from . import _source
 
 __all__ = [
+    'DisplayGroup',
     'ExampleForm',
     'GmshForm',
     'KINDS',
@@ -289,5 +290,100 @@ class SourceGroup(panel.ColumnGroup):
         if self.kind_picked is not None:
             self.kind_picked(kind)
 
+
+class DisplayGroup(panel.ColumnGroup):
+    """What the view draws, applied at once: the mesh styles, the layers
+    over the mesh, and the line of each boundary group."""
+
+    #: ``(name, label, tip)`` of the layers over the mesh, which
+    #: :meth:`shown` reads.
+    LAYERS = (('axis', "axis", "Draw the axes at the origin"),
+              ('edges', "feature edges",
+               "Outline the mesh where its faces meet at an angle"),
+              ('normals', "normals", "Draw an arrow out of every face"))
+
+    def __init__(self, parent=None):
+        super().__init__("Display", parent)
+        #: Owner-supplied callback fired with a style name and whether to
+        #: show it.
+        self.style_toggled = None
+        #: Owner-supplied callback fired when a layer is toggled; it reads
+        #: :meth:`shown`.
+        self.layers_changed = None
+        #: Owner-supplied callback fired with a boundary index and whether
+        #: to show its line.
+        self.boundary_toggled = None
+        self._grid = self._body_grid(labels=panel.SetupGroup.LABEL_WIDTH)
+        boxes = []
+        self.styles = {}
+        for name, label in visual.MeshStyleStatus.STYLES:
+            box = panel.CheckBox(label.split(" (")[0].lower())
+            box.setToolTip(f"Draw the mesh as {label.lower()}")
+            box.toggled.connect(
+                lambda on, n=name: self._fire(self.style_toggled, n, on))
+            self.styles[name] = box
+            boxes.append(box)
+        self.layers = {}
+        for name, label, tip in self.LAYERS:
+            box = panel.CheckBox(label)
+            box.setToolTip(tip)
+            box.setChecked('axis' == name)
+            box.toggled.connect(self._on_layer)
+            self.layers[name] = box
+            boxes.append(box)
+        for it, box in enumerate(boxes):
+            self._grid.addWidget(box, it // 2, it % 2)
+        row = (len(boxes) + 1) // 2
+        self._grid.addWidget(panel.form_label("boundaries"), row, 0, 1, 2)
+        self._first = row + 1
+        self.boundaries = []
+
+    @staticmethod
+    def _fire(callback, *args):
+        if callback is not None:
+            callback(*args)
+
+    def shown(self):
+        """Return which layers to draw, ``{name: shown}`` over
+        :attr:`LAYERS`."""
+        return {name: box.isChecked() for name, box in self.layers.items()}
+
+    def show_styles(self, shown):
+        """Check the style boxes from ``{name: shown}``, without the
+        callback."""
+        for name, box in self.styles.items():
+            with QSignalBlocker(box):
+                box.setChecked(shown.get(name, False))
+        self._summarize()
+
+    def show_boundaries(self, boundaries):
+        """Lay out one checked box per ``(name, faces)`` group."""
+        for box in self.boundaries:
+            self._grid.removeWidget(box)
+            box.deleteLater()
+        self.boundaries = []
+        for ibc, (name, faces) in enumerate(boundaries):
+            box = panel.CheckBox(f"{name} ({faces})")
+            box.setChecked(True)
+            box.toggled.connect(
+                lambda on, i=ibc: self._fire(self.boundary_toggled, i, on))
+            self._grid.addWidget(box, self._first + ibc // 2, ibc % 2)
+            self.boundaries.append(box)
+        self._summarize()
+
+    def _on_layer(self, _shown):
+        self._summarize()
+        self._fire(self.layers_changed)
+
+    def _summarize(self):
+        shown = [name for name, box in self.styles.items()
+                 if box.isChecked()]
+        shown += [name for name, box in self.layers.items()
+                  if 'axis' != name and box.isChecked()]
+        text = ", ".join(shown) or "nothing"
+        if self.boundaries:
+            count = len(self.boundaries)
+            text += f"; {count} boundar" + ("y" if 1 == count else "ies")
+        self.set_summary(text)
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

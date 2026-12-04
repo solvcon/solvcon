@@ -42,7 +42,9 @@ class MeshToolAppTC(unittest.TestCase):
         cls.mgr = pilot.RManager.instance.setUp()
         cls.app_config = pilot.panel.AppConfig(mgr=cls.mgr)
         cls.app_config.populate_menu()
-        cls.app = _app.MeshToolApp(mgr=cls.mgr, app_config=cls.app_config)
+        cls.style_status = pilot.visual.MeshStyleStatus(mgr=cls.mgr)
+        cls.app = _app.MeshToolApp(mgr=cls.mgr, app_config=cls.app_config,
+                                   style_status=cls.style_status)
         cls.app.populate_menu()
 
     def setUp(self):
@@ -63,6 +65,15 @@ class MeshToolAppTC(unittest.TestCase):
         self.assertIsNotNone(self.app.detacher)
         first = self.app.subwindow.systemMenu().actions()[0]
         self.assertEqual("Detach to Own Window", first.text())
+
+    def test_the_column_follows_a_style_set_from_the_menu(self):
+        self.app.open()
+        box = self.app.column.display.styles['surface']
+        self.assertFalse(box.isChecked())
+        # What View > Mesh styles does to the view it reaches.
+        self.app.window.view.showMeshStyle('surface', True)
+        self.style_status.changed.emit()
+        self.assertTrue(box.isChecked())
 
     def test_the_window_hides_the_one_behind(self):
         behind = QWidget()
@@ -237,5 +248,18 @@ class MeshToolAppTC(unittest.TestCase):
         _key(examples, Qt.Key_Up)
         self.assertEqual('solvcon_2dtext', control.document.source.name)
 
+    def test_the_layers_follow_their_boxes_and_a_new_mesh(self):
+        self.app.open()
+        control = self.app.controller
+        boxes = self.app.column.display.layers
+        view = self.app.window.view
+        boxes['normals'].setChecked(True)
+        self.assertTrue(view.normalsShown)
+        self.assertIn("normals", self.app.column.display.summary())
+        # A new mesh keeps what the boxes say.
+        self.assertTrue(control.show_example('3dmix'))
+        self.assertTrue(view.normalsShown)
+        boxes['normals'].setChecked(False)
+        self.assertFalse(view.normalsShown)
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

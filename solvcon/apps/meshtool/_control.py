@@ -7,6 +7,8 @@ document."""
 
 from PySide6.QtCore import Qt
 
+from ...pilot import visual
+
 from . import _presenter
 from . import _source
 
@@ -27,6 +29,9 @@ class MeshController(object):
     :param column: The :class:`~._column.ControlColumn` beside it.
     :param document: The :class:`~._document.MeshDocument` to build into;
         a mesh it already holds shows at once.
+    :param style_status: The pilot's
+        :class:`~solvcon.pilot.visual.MeshStyleStatus`, told after every
+        style change so View > Mesh styles follows, or None.
     :param title_changed: Called with the window title on a build, or
         None.
     :param pick_file: Called with a path when Browse is pressed; it
@@ -34,11 +39,12 @@ class MeshController(object):
         doing nothing.
     """
 
-    def __init__(self, window, column, document, title_changed=None,
-                 pick_file=None):
+    def __init__(self, window, column, document, style_status=None,
+                 title_changed=None, pick_file=None):
         self.window = window
         self.column = column
         self.document = document
+        self._style_status = style_status
         self._title_changed = title_changed
 
         source = column.source
@@ -47,9 +53,18 @@ class MeshController(object):
             form.requested = self.request
             form.show(document.latest(kind))
         source.forms['gmsh'].pick_file = pick_file
+        display = column.display
+        display.style_toggled = self.set_style
+        display.layers_changed = self._show_layers
+        display.boundary_toggled = self._on_boundary
         window.key_pressed = column.key_pressed = self._on_key
         document.listeners.append(self._on_built)
 
+        if style_status is not None:
+            # View > Mesh styles changes the view without the column.
+            style_status.changed.connect(self._show_styles)
+
+        self._show_styles()
         source.show_kind('rect')
         column.card.show_results(None)
 
@@ -62,9 +77,12 @@ class MeshController(object):
             self._show()
 
     def shutdown(self):
-        """Let go of the document before the window goes."""
+        """Let go of the pilot and the document before the window goes."""
         if self._on_built in self.document.listeners:
             self.document.listeners.remove(self._on_built)
+        if self._style_status is not None:
+            self._style_status.changed.disconnect(self._show_styles)
+            self._style_status = None
 
     @property
     def view(self):
@@ -99,6 +117,15 @@ class MeshController(object):
         form = self.column.source.form()
         return self.request(*form.read())
 
+    def set_style(self, name, shown):
+        """Show or hide the mesh style ``name`` in the view of the window.
+        """
+        if self.view is not None:
+            self.view.showMeshStyle(name, shown)
+        self._show_styles()
+        if self._style_status is not None:
+            self._style_status.changed.emit()
+
     def _on_built(self, entry):
         source = entry.source
         form = self.column.source.forms[source.KIND]
@@ -117,6 +144,7 @@ class MeshController(object):
         for form in source.forms.values():
             form.show_built(document.source)
         source.show_kind(document.source.KIND)
+        self.column.display.show_boundaries(document.report.boundaries)
         self._show_summary()
 
     def _show_summary(self):
@@ -139,7 +167,26 @@ class MeshController(object):
             return
         for ibc in range(mh.nbcs):
             view.showBoundary(ibc, True)
+        self._show_layers()
         view.fitCameraToScene()
+
+    def _show_layers(self):
+        view = self.view
+        if view is None:
+            return
+        shown = self.column.display.shown()
+        view.showAxis(shown['axis'])
+        view.showFeatureEdges(shown['edges'])
+        view.showNormals(shown['normals'])
+
+    def _show_styles(self):
+        view = self.view
+        if view is None:
+            shown = {'wireframe': True}
+        else:
+            shown = {name: view.meshStyleShown(name)
+                     for name, _ in visual.MeshStyleStatus.STYLES}
+        self.column.display.show_styles(shown)
 
     def _on_key(self, event):
         # Escape frames the mesh again; Return applies a form that waits
@@ -160,5 +207,9 @@ class MeshController(object):
         # A kind that builds on a pick shows its last mesh, if it has one.
         if form.BUILDS_ON_PICK and not errors and not source.check():
             self.request(source)
+
+    def _on_boundary(self, ibc, shown):
+        if self.view is not None:
+            self.view.showBoundary(ibc, shown)
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

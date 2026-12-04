@@ -33,6 +33,9 @@ class MeshToolApp(base.PilotFeature):
     def __init__(self, *args, **kw):
         #: The pilot's :class:`~solvcon.pilot.panel.AppConfig`.
         self.app_config = kw.pop('app_config')
+        #: The pilot's :class:`~solvcon.pilot.visual.MeshStyleStatus`, or
+        #: None.
+        self.style_status = kw.pop('style_status', None)
         super().__init__(*args, **kw)
         #: Owner-supplied callback fired after the view shows a new mesh.
         self.mesh_updated = None
@@ -64,7 +67,8 @@ class MeshToolApp(base.PilotFeature):
         self.column = _column.ControlColumn()
         self.controller = _control.MeshController(
             self.window, self.column, self.document,
-            title_changed=self._set_title, pick_file=self._pick_file)
+            style_status=self.style_status, title_changed=self._set_title,
+            pick_file=self._pick_file)
         self.subwindow = self._mgr.addSubWindow(self.window)
         self.detacher = base.setup_app_subwindow(self.subwindow, self._mgr,
                                                  self.app_config)
@@ -114,12 +118,14 @@ class MeshToolApp(base.PilotFeature):
 
 
 def build_app(controller):
-    """Build the app on the pilot and wire it to the inspector.
+    """Build the app on the pilot and wire it to the inspector and to
+    View > Mesh styles.
 
     :param controller: The pilot controller.
     """
     app = MeshToolApp(mgr=controller.mgr,
-                      app_config=controller.app_config)
+                      app_config=controller.app_config,
+                      style_status=controller.mesh_style_status)
     app.mesh_updated = controller.tree_panel.resync
     return app
 

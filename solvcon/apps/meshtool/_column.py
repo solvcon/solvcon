@@ -74,11 +74,12 @@ class SummaryCard(panel.ResultsCard):
 
 class ControlColumn(panel.ControlColumn):
     """The control column: the summary card over where the mesh comes
-    from."""
+    from and what the view draws."""
 
     def __init__(self, parent=None):
         self.source = _forms.SourceGroup()
-        super().__init__(SummaryCard(), (self.source,),
+        self.display = _forms.DisplayGroup()
+        super().__init__(SummaryCard(), (self.source, self.display),
                          self.source, parent)
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:
