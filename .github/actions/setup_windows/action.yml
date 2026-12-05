@@ -173,7 +173,7 @@ runs:
       shell: pwsh
       run: |
         echo "::group::dependency by pip (CUDA)"
-        pip3 install -U numpy pytest flake8 pybind11
+        pip3 install -U numpy pytest flake8 pybind11==3.1.0
         echo "::endgroup::"
 
     - name: dependency by pip
@@ -181,7 +181,7 @@ runs:
       shell: pwsh
       run: |
         echo "::group::dependency by pip"
-        pip3 install -U numpy matplotlib pytest jsonschema flake8 pybind11 pyside6==$(qmake -query QT_VERSION)
+        pip3 install -U numpy matplotlib pytest jsonschema flake8 pybind11==3.1.0 pyside6==$(qmake -query QT_VERSION)
         # Add PySide6 and Shiboken6 path into system path, that allow exe file can find
         # dll during runtime
         # If user needs to modified system path in github actions container
