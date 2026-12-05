@@ -12,6 +12,8 @@
  * @ingroup group_geometry
  */
 
+#include <solvcon/universe/coord.hpp>
+
 #include <cmath>
 #include <type_traits>
 
@@ -27,8 +29,8 @@ namespace solvcon
  *     screen_x = zoom * world_x + pan_x
  *     screen_y = pan_y - zoom * world_y      // +Y-up flip
  *
- * The class is intentionally Qt-free so the math can be unit-tested in the
- * `test_nopython` gtest target without linking Qt.
+ * The class is Qt-free (no Qt header or link) so it builds, and is tested
+ * through Python, without Qt.
  *
  * @ingroup group_geometry
  */
@@ -75,8 +77,21 @@ public:
     /// `screen_y`).
     void screen_from_world(T world_x, T world_y, T & screen_x, T & screen_y) const;
 
+    /**
+     * Point form of `screen_from_world`. The result holds screen pixels in
+     * x and y; convert it with `Point3d::asQPointF` for Qt.
+     */
+    Point3d<T> screen_from_world(Point3d<T> const & world) const;
+
     /// Inverse of `screen_from_world`. Undefined when `zoom() == 0`.
     void world_from_screen(T screen_x, T screen_y, T & world_x, T & world_y) const;
+
+    /**
+     * Point form of `world_from_screen`. `P` is any point with `x()` and
+     * `y()`, such as QPointF.
+     */
+    template <typename P>
+    Point3d<T> world_from_screen(P const & screen) const;
 
     /// Translate the view by a screen-pixel delta.
     void pan(T dx_screen, T dy_screen);
@@ -119,6 +134,23 @@ void ViewTransform2d<T>::world_from_screen(T screen_x, T screen_y, T & world_x, 
 {
     world_x = (screen_x - m_pan_x) / m_zoom;
     world_y = (m_pan_y - screen_y) / m_zoom;
+}
+
+template <typename T>
+Point3d<T> ViewTransform2d<T>::screen_from_world(Point3d<T> const & world) const
+{
+    T screen_x = T(0), screen_y = T(0);
+    screen_from_world(world.x(), world.y(), screen_x, screen_y);
+    return Point3d<T>(screen_x, screen_y);
+}
+
+template <typename T>
+template <typename P>
+Point3d<T> ViewTransform2d<T>::world_from_screen(P const & screen) const
+{
+    T world_x = T(0), world_y = T(0);
+    world_from_screen(screen.x(), screen.y(), world_x, world_y);
+    return Point3d<T>(world_x, world_y);
 }
 
 template <typename T>

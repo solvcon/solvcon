@@ -80,6 +80,14 @@ class SOLVCON_PYTHON_WRAPPER_VISIBILITY WrapViewTransform2dFp64
                 },
                 py::arg("screen_x"),
                 py::arg("screen_y"))
+            .def(
+                "screen_from_world",
+                static_cast<Point3dFp64 (wrapped_type::*)(Point3dFp64 const &) const>(&wrapped_type::screen_from_world),
+                py::arg("world"))
+            .def(
+                "world_from_screen",
+                &wrapped_type::world_from_screen<Point3dFp64>,
+                py::arg("screen"))
             //
             ;
     }
