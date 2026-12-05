@@ -3207,6 +3207,23 @@ class SimpleArrayCalculatorsTC(unittest.TestCase):
         savg = sarr.average(weight=sweights)
         self.assertEqual(npavg, savg)
 
+    def test_average_weight_shape_mismatch(self):
+        nparr = np.arange(1, 25, dtype='float64').reshape((2, 3, 4))
+        sarr = solvcon.SimpleArrayFloat64(array=nparr)
+        sweights = solvcon.SimpleArrayFloat64(array=nparr)
+        self.assertAlmostEqual(np.average(nparr, weights=nparr),
+                               sarr.average(weight=sweights))
+
+        for shape in ((2, 3), (2, 3, 4, 1), (2, 4, 3)):
+            with self.subTest(shape=shape):
+                weights = np.ones(shape, dtype='float64')
+                sweights = solvcon.SimpleArrayFloat64(array=weights)
+                with self.assertRaisesRegex(
+                        RuntimeError,
+                        r'SimpleArray::average\(\): weight shape does not '
+                        r'match array shape'):
+                    sarr.average(weight=sweights)
+
     def test_average_with_axis(self):
         nparr = np.arange(120, dtype='float64').reshape((4, 5, 6))
         sarr = solvcon.SimpleArrayFloat64(array=nparr)
