@@ -12,8 +12,8 @@ queue.
 import abc
 
 from ._pilot_core import (
-    Cancelled, Error, Failed, RThreadManager, Succeeded, TaskContext,
-    WorkflowContext, WorkflowHandle, WorkflowState)
+    CancellationToken, Cancelled, Error, Failed, RThreadManager, Succeeded,
+    TaskContext, WorkflowContext, WorkflowHandle, WorkflowState)
 
 
 class ThreadState:
@@ -42,7 +42,10 @@ class Task(abc.ABC):
         """Complete the task with ``context.finish`` before this method
         returns. A long C++ call made here must release the GIL in its
         binding, or it blocks every other Python thread, including the Qt
-        thread."""
+        thread.
+
+        Check ``context.cancellation.is_cancelled()`` between chunks to
+        stop early."""
 
 
 class Workflow(abc.ABC):
@@ -61,6 +64,7 @@ class Workflow(abc.ABC):
 
 
 __all__ = [
+    'CancellationToken',
     'Cancelled',
     'Error',
     'Failed',
