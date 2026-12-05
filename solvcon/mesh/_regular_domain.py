@@ -137,7 +137,7 @@ class RectDomainMesher(object):
                 raise RuntimeError(
                     "boundary-cell refinement did not converge in "
                     f"{max_iter} iterations")
-            cells = [(3, *tri) for tri in tris.ndarray.tolist()]
+            cells = [(3, *tri) for tri in tris.tolist()]
         else:
             raise ValueError(f"unknown cell_type '{cell_type}'")
         mh = core.StaticMesh(ndim=2, nnode=len(nodes), nface=0,

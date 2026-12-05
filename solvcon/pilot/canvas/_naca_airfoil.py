@@ -194,10 +194,8 @@ class Naca4Sampler(object):
         :return: None
         """
         self.points = self.naca4.calc_points(npoint)
-        self.points.x.ndarray[:] *= fac
-        self.points.y.ndarray[:] *= fac
-        self.points.x.ndarray[:] += off_x
-        self.points.y.ndarray[:] += off_y
+        self.points.x.imul(fac).iadd(off_x)
+        self.points.y.imul(fac).iadd(off_y)
 
     def draw_line(self):
         """
@@ -225,7 +223,7 @@ class Naca4Sampler(object):
         world = self.world
 
         ptsx = points.x.ndarray
-        ptsy = points.x.ndarray
+        ptsy = points.y.ndarray
         segments = np.hypot(ptsx[:-1] - ptsx[1:],
                             ptsy[:-1] - ptsy[1:]) // spacing
         nsample = np.where(segments > 2, segments - 1, 2).astype(int)
