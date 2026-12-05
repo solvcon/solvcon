@@ -1,7 +1,7 @@
 # Copyright (c) 2026, solvcon team <contact@solvcon.net>
 # BSD 3-Clause License, see COPYING
 
-"""Read a self-contained ODR file into road and lane records."""
+"""Read a self-contained ODR file into road and junction records."""
 
 from __future__ import annotations
 
@@ -107,6 +107,28 @@ class MarkSegment:
     height: float | None = None
 
 
+@dataclass
+class SpeedLimit:
+    s_offset: float
+    max: float | str
+    unit: str | None = None
+
+
+@dataclass
+class AccessRule:
+    s_offset: float
+    rule: str
+    restrictions: list[str] = field(default_factory=list)
+
+
+@dataclass
+class LaneLink:
+    """ODR lane numbers in the preceding and following sections."""
+
+    predecessors: list[int] = field(default_factory=list)
+    successors: list[int] = field(default_factory=list)
+
+
 class _SerialRecord:
     id: int
 
@@ -135,6 +157,9 @@ class Lane(_SerialRecord):
     outer: Boundary
     width: PiecewisePoly3
     border: PiecewisePoly3
+    link: LaneLink = field(default_factory=LaneLink)
+    speed: list[SpeedLimit] = field(default_factory=list)
+    access: list[AccessRule] = field(default_factory=list)
 
 
 @dataclass
@@ -151,6 +176,106 @@ class LaneSection:
 
 
 @dataclass
+class RoadLink:
+    element_type: str
+    element_id: int
+    contact_point: str | None = None
+    element_s: float | None = None
+    element_dir: str | None = None
+
+
+@dataclass
+class RoadType:
+    s: float
+    type: str
+    country: str | None = None
+    speed: SpeedLimit | None = None
+
+
+@dataclass
+class Connection(_SerialRecord):
+    """Road serials and pairs of section-local ODR lane numbers."""
+
+    id: int
+    incoming_road: int
+    connecting_road: int | None = None
+    contact_point: str | None = None
+    lane_links: list[tuple[int, int]] = field(default_factory=list)
+    type: str | None = None
+    linked_road: int | None = None
+
+
+@dataclass
+class Junction(_SerialRecord):
+    id: int
+    name: str = ''
+    type: str | None = None
+    connections: list[Connection] = field(default_factory=list)
+
+
+@dataclass
+class RoadObject(_SerialRecord):
+    id: int
+    s: float
+    t: float
+    z_offset: float = 0.0
+    hdg: float = 0.0
+    orientation: str = 'none'
+    type: str = ''
+    subtype: str | None = None
+    name: str = ''
+    length: float | None = None
+    width: float | None = None
+    height: float | None = None
+    radius: float | None = None
+
+
+@dataclass
+class Structure(_SerialRecord):
+    kind: str
+    id: int
+    s: float
+    length: float
+    type: str = ''
+    name: str = ''
+
+
+@dataclass
+class Signal(_SerialRecord):
+    id: int
+    s: float
+    t: float
+    z_offset: float = 0.0
+    h_offset: float = 0.0
+    type: str = '-1'
+    subtype: str = '-1'
+    country: str | None = None
+    dynamic: bool = False
+    orientation: str = '+'
+    validity: list[tuple[int, int]] = field(default_factory=list)
+    attrs: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class SignalReference:
+    signal_id: int
+    s: float
+    t: float
+    orientation: str = '+'
+    validity: list[tuple[int, int]] = field(default_factory=list)
+
+
+@dataclass
+class Regulation(_SerialRecord):
+    id: int
+    kind: str
+    roles: dict[str, list[Lane | Boundary | Signal]] = field(
+        default_factory=dict)
+    anchor: Signal | None = None
+    attrs: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class Road(_SerialRecord):
     id: int
     refline: RefLine
@@ -160,6 +285,14 @@ class Road(_SerialRecord):
     sections: list[LaneSection] = field(default_factory=list)
     rule: str = 'RHT'
     user_data: list[tuple[str, str]] = field(default_factory=list)
+    junction: int | None = None
+    predecessor: RoadLink | None = None
+    successor: RoadLink | None = None
+    road_type: list[RoadType] = field(default_factory=list)
+    objects: list[RoadObject] = field(default_factory=list)
+    structures: list[Structure] = field(default_factory=list)
+    signals: list[Signal] = field(default_factory=list)
+    signal_refs: list[SignalReference] = field(default_factory=list)
 
     @property
     def geometries(self):
@@ -171,15 +304,24 @@ class MapSource:
     layer: str | None
     header: Header
     road_ids: tuple[int, ...]
+    junction_ids: tuple[int, ...]
 
 
 @dataclass
 class RoadMap:
     header: Header
     roads: dict[int, Road]
+    junctions: dict[int, Junction] = field(default_factory=dict)
+    # None lets the view derive rules from signals and lane validity.
+    # TODO: Define how append handles explicit regulations. The prototype
+    # view treats them as complete and skips rules for newly loaded signals.
+    regulations: dict[int, Regulation] | None = None
     sources: list[MapSource] = field(default_factory=list)
 
     lanes: dict[int, Lane] = field(init=False, default_factory=dict)
+    objects: dict[int, RoadObject | Structure] = field(
+        init=False, default_factory=dict)
+    signals: dict[int, Signal] = field(init=False, default_factory=dict)
     boundaries: dict[int, Boundary] = field(init=False, default_factory=dict)
     _label_set: bool = field(init=False, default=False, repr=False)
 
@@ -190,6 +332,9 @@ class RoadMap:
                 for lane in section.lane_records.values():
                     self.lanes[lane.id] = lane
                     self.boundaries[lane.outer.id] = lane.outer
+            self.objects.update((obj.id, obj) for obj in road.objects)
+            self.objects.update((obj.id, obj) for obj in road.structures)
+            self.signals.update((sig.id, sig) for sig in road.signals)
 
     @property
     def label(self) -> str:
@@ -213,7 +358,7 @@ def _identified(elements):
 
 
 class _FileIds:
-    """Assign map serials to roads, lanes and boundaries in one file."""
+    """Resolve file-local references before discarding the source IDs."""
 
     def __init__(self, root, roadmap):
         def start(collection):
@@ -230,8 +375,18 @@ class _FileIds:
             return result
 
         self.roads = index('road', roadmap.roads)
+        self.junctions = index('junction', roadmap.junctions)
+        self.signals = index('road/signals/signal', roadmap.signals)
         self.lanes = count(start(roadmap.lanes))
+        self.objects = count(start(roadmap.objects))
         self.boundaries = count(start(roadmap.boundaries))
+
+
+def _resolve(index, key, kind):
+    try:
+        return index[key]
+    except KeyError:
+        raise ValueError(f'unknown {kind} ID {key!r}') from None
 
 
 def _floats(elem, *names):
@@ -265,6 +420,18 @@ def _geometry(elem) -> PlanGeom:
     raise ValueError(f'unknown plan geometry <{shape.tag}>')
 
 
+def _road_link(elem, ids):
+    if elem is None:
+        return None
+    kind = elem.attrib['elementType']
+    if kind not in ('road', 'junction'):
+        raise ValueError(f'unknown road link element type {kind!r}')
+    index = ids.roads if kind == 'road' else ids.junctions
+    return RoadLink(kind, _resolve(index, elem.attrib['elementId'], kind),
+                    elem.get('contactPoint'), _number(elem, 'elementS'),
+                    elem.get('elementDir'))
+
+
 def _profile(elem, path, start):
     return PiecewisePoly3([_floats(part, start, 'a', 'b', 'c', 'd')
                            for part in elem.findall(path)])
@@ -273,6 +440,30 @@ def _profile(elem, path, start):
 def _user_data(elem):
     return [(item.get('code', ''), item.get('value', ''))
             for item in elem.findall('userData')]
+
+
+def _speed(elem):
+    maximum = elem.attrib['max']
+    if maximum not in ('no limit', 'undefined'):
+        maximum = float(maximum)
+    return SpeedLimit(_number(elem, 'sOffset', 0.0), maximum,
+                      elem.get('unit'))
+
+
+def _road_type(elem):
+    speed = elem.find('speed')
+    return RoadType(float(elem.attrib['s']), elem.attrib['type'],
+                    elem.get('country'),
+                    None if speed is None else _speed(speed))
+
+
+def _access(elem):
+    restrictions = [item.attrib['type'] for item in elem.findall(
+        'restriction')]
+    if 'restriction' in elem.attrib:
+        restrictions.insert(0, elem.attrib['restriction'])
+    return AccessRule(float(elem.attrib['sOffset']),
+                      elem.get('rule', 'allow'), restrictions)
 
 
 def _marks(elem):
@@ -287,12 +478,17 @@ def _marks(elem):
 def _lane(elem, serial, lane_id, inner, outer):
     # TODO: Preserve lane <userData> so the ODR writer can restore osm:turn
     # tags. The reader currently drops them when constructing a Lane.
+    link = LaneLink(
+        [int(e.attrib['id']) for e in elem.findall('link/predecessor')],
+        [int(e.attrib['id']) for e in elem.findall('link/successor')])
     level = elem.get('level') in ('true', '1')
     return Lane(
         serial, lane_id, elem.attrib['type'], level,
         elem.get('direction', 'standard'), inner, outer,
         _profile(elem, 'width', 'sOffset'),
-        _profile(elem, 'border', 'sOffset'))
+        _profile(elem, 'border', 'sOffset'),
+        link, [_speed(e) for e in elem.findall('speed')],
+        [_access(e) for e in elem.findall('access')])
 
 
 def _section(elem, ids):
@@ -320,6 +516,45 @@ def _section(elem, ids):
                        single_side in ('true', '1'))
 
 
+def _validity(elem):
+    return [(int(v.attrib['fromLane']), int(v.attrib['toLane']))
+            for v in elem.findall('validity')]
+
+
+def _signal(elem, ids):
+    return Signal(
+        ids.signals[elem.attrib['id']], *_floats(elem, 's', 't'),
+        z_offset=_number(elem, 'zOffset', 0.0),
+        h_offset=_number(elem, 'hOffset', 0.0),
+        type=elem.get('type', '-1'), subtype=elem.get('subtype', '-1'),
+        country=elem.get('country'),
+        dynamic=elem.get('dynamic') in ('yes', 'true', '1'),
+        orientation=elem.get('orientation', '+'), validity=_validity(elem),
+        attrs={k: v for k, v in elem.attrib.items() if k != 'id'})
+
+
+def _signal_ref(elem, ids):
+    serial = _resolve(ids.signals, elem.attrib['id'], 'signal')
+    return SignalReference(serial, *_floats(elem, 's', 't'),
+                           elem.get('orientation', '+'), _validity(elem))
+
+
+def _object(elem, serial):
+    return RoadObject(
+        serial, *_floats(elem, 's', 't'),
+        z_offset=_number(elem, 'zOffset', 0.0), hdg=_number(elem, 'hdg', 0.0),
+        orientation=elem.get('orientation', 'none'), type=elem.get('type', ''),
+        subtype=elem.get('subtype'), name=elem.get('name', ''),
+        length=_number(elem, 'length'), width=_number(elem, 'width'),
+        height=_number(elem, 'height'), radius=_number(elem, 'radius'))
+
+
+def _structure(elem, serial):
+    return Structure(elem.tag, serial,
+                     *_floats(elem, 's', 'length'), elem.get('type', ''),
+                     elem.get('name', ''))
+
+
 def _road(elem, ids):
     road_id = ids.roads[elem.attrib['id']]
     plan = [_geometry(g) for g in elem.findall('planView/geometry')]
@@ -328,14 +563,53 @@ def _road(elem, ids):
     refline = RefLine(
         plan, _profile(elem, 'elevationProfile/elevation', 's'),
         _profile(elem, 'lateralProfile/superelevation', 's'))
+    junction = elem.get('junction', '-1')
     sections = elem.findall('lanes/laneSection')
+    objects = _identified(elem.iterfind('objects/object'))
+    structures = _identified(o for o in elem.iterfind('objects/*')
+                             if o.tag in ('bridge', 'tunnel'))
     return Road(
         id=road_id, name=elem.get('name', ''),
         length=float(elem.attrib['length']),
+        junction=(None if junction == '-1' else
+                  _resolve(ids.junctions, junction, 'junction')),
         rule=elem.get('rule', 'RHT'), refline=refline,
+        predecessor=_road_link(elem.find('link/predecessor'), ids),
+        successor=_road_link(elem.find('link/successor'), ids),
+        road_type=[_road_type(t) for t in elem.findall('type')],
         lane_offset=_profile(elem, 'lanes/laneOffset', 's'),
         sections=[_section(s, ids) for s in sections],
-        user_data=_user_data(elem))
+        objects=[_object(o, next(ids.objects)) for o in objects],
+        structures=[_structure(o, next(ids.objects)) for o in structures],
+        signals=[_signal(s, ids) for s in elem.findall('signals/signal')],
+        signal_refs=[_signal_ref(s, ids) for s in elem.findall(
+            'signals/signalReference')], user_data=_user_data(elem))
+
+
+def _junction(elem, ids):
+    if elem.get('type') == 'crossing':
+        raise ValueError('crossing junctions are unsupported')
+    if (elem.get('type') == 'virtual' or
+            elem.find("connection[@type='virtual']") is not None):
+        raise ValueError('virtual junctions are unsupported')
+
+    def optional_road(key):
+        return None if key is None else _resolve(ids.roads, key, 'road')
+
+    connections = []
+    for serial, conn in enumerate(_identified(elem.iterfind('connection'))):
+        lane_links = [(int(link.attrib['from']), int(link.attrib['to']))
+                      for link in conn.findall('laneLink')]
+        connections.append(Connection(
+            id=serial,
+            incoming_road=_resolve(ids.roads, conn.attrib['incomingRoad'],
+                                   'road'),
+            connecting_road=optional_road(conn.get('connectingRoad')),
+            contact_point=conn.get('contactPoint'), lane_links=lane_links,
+            type=conn.get('type'),
+            linked_road=optional_road(conn.get('linkedRoad'))))
+    return Junction(ids.junctions[elem.attrib['id']], elem.get('name', ''),
+                    elem.get('type'), connections)
 
 
 def _header(elem):
@@ -364,7 +638,7 @@ def load(path, roadmap: RoadMap | None = None, *,
          layer: str | None = None, assume_aligned: bool = False) -> RoadMap:
     """Read a self-contained .xodr file into a new or existing RoadMap.
 
-    Each source records its layer, header and road IDs.
+    Each source records its layer, header, road IDs and junction IDs.
     Files with the same layer remain separate entries in load order.
     Append extends the map bounds and user data and returns the same map.
     The combined map drops the name and date inherited from the first file.
@@ -372,7 +646,7 @@ def load(path, roadmap: RoadMap | None = None, *,
     geographic reference, pass assume_aligned=True only when their local
     coordinates are known to align. Offsets must still match.
     Map records use zero-based serials per kind. XML IDs are local to each
-    input file. Lane positions retain signed ODR lane numbers.
+    input file. Lane positions and lane links retain signed ODR lane numbers.
     Set roadmap.label to name the combined map. A failed append is atomic.
     """
     root = ET.parse(path).getroot()
@@ -387,8 +661,9 @@ def load(path, roadmap: RoadMap | None = None, *,
         raise ValueError(f'ODR header: {_error_detail(exc)}') from exc
     ids = _FileIds(root, roadmap or RoadMap(header, {}))
     roads = _indexed(root, 'road', _road, ids)
-    source = MapSource(layer, header, tuple(roads))
-    incoming = RoadMap(deepcopy(header), roads, sources=[source])
+    junctions = _indexed(root, 'junction', _junction, ids)
+    source = MapSource(layer, header, tuple(roads), tuple(junctions))
+    incoming = RoadMap(deepcopy(header), roads, junctions, sources=[source])
     if roadmap is None:
         return incoming
 
@@ -419,7 +694,10 @@ def load(path, roadmap: RoadMap | None = None, *,
     roadmap.header.user_data.extend(header.user_data)
     roadmap.sources.append(source)
     roadmap.roads.update(roads)
+    roadmap.junctions.update(junctions)
     roadmap.lanes.update(incoming.lanes)
+    roadmap.objects.update(incoming.objects)
+    roadmap.signals.update(incoming.signals)
     roadmap.boundaries.update(incoming.boundaries)
     return roadmap
 
