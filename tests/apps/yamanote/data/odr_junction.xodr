@@ -1,0 +1,67 @@
+<OpenDRIVE>
+  <header revMajor="1" revMinor="8" name="Junction">
+    <userData code="source" value="example"/>
+  </header>
+  <road id="01" length="20" junction="J">
+    <link><predecessor elementType="road" elementId="02" contactPoint="end"/></link>
+    <type s="0" type="town" country="DE"><speed max="50"/></type>
+    <planView>
+      <geometry s="0" x="0" y="0" hdg="0" length="20"><line/></geometry>
+    </planView>
+    <lanes>
+      <laneOffset s="0" a="-1.5" b="0" c="0" d="0"/>
+      <laneSection s="0">
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving">
+            <link><predecessor id="-2"/></link>
+            <width sOffset="0" a="3" b="0" c="0" d="0"/>
+            <speed sOffset="2" max="50" unit="km/h"/>
+            <access sOffset="4" rule="deny"><restriction type="truck"/></access>
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+    <objects>
+      <object id="p" type="pole" s="8" t="3" zOffset="0.5" height="4"/>
+      <tunnel id="t" s="10" length="7" type="standard"/>
+      <bridge id="b" s="1" length="5" type="steel"/>
+    </objects>
+    <signals>
+      <signal id="s" s="8" t="-2" dynamic="yes" orientation="+" type="274" subtype="0" value="30" unit="km/h">
+        <validity fromLane="-1" toLane="-1"/>
+      </signal>
+    </signals>
+    <userData code="osm:stop" value="first"/>
+    <userData code="osm:stop" value="second"/>
+  </road>
+  <road id="02" length="20" junction="-1">
+    <link><successor elementType="junction" elementId="J"/></link>
+    <planView>
+      <geometry s="0" x="-20" y="0" hdg="0" length="20"><line/></geometry>
+    </planView>
+    <lanes>
+      <laneSection s="0">
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="shoulder">
+            <width sOffset="0" a="1.5" b="0" c="0" d="0"/>
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3" b="0" c="0" d="0"/>
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+    <signals>
+      <signalReference id="s" s="9" t="-1" orientation="-">
+        <validity fromLane="-2" toLane="-1"/>
+      </signalReference>
+    </signals>
+  </road>
+  <junction id="J">
+    <connection id="0" incomingRoad="02" connectingRoad="01" contactPoint="start">
+      <laneLink from="-2" to="-1"/>
+    </connection>
+  </junction>
+</OpenDRIVE>
