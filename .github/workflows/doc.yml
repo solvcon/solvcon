@@ -50,7 +50,7 @@ jobs:
 
     - name: dependency by pip
       run: |
-        sudo pip3 install numpy 'pybind11==3.0.1' -r doc/requirements.txt
+        sudo pip3 install numpy 'pybind11==3.1.0' -r doc/requirements.txt
         echo "pybind11_ROOT=$(python3 -c 'import os, pybind11; print(os.path.dirname(pybind11.__file__))')" >> "$GITHUB_ENV"
 
     - name: build the documentation

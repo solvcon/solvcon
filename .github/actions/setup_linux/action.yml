@@ -279,7 +279,7 @@ runs:
       shell: bash
       run: |
         echo "::group::install pybind11 (pip wheel)"
-        sudo pip3 install 'pybind11==3.0.1'
+        sudo pip3 install 'pybind11==3.1.0'
         echo "pybind11_ROOT=$(python3 -c 'import os, pybind11; print(os.path.dirname(pybind11.__file__))')" >> "$GITHUB_ENV"
         echo "::endgroup::"
 
