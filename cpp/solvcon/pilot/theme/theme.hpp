@@ -220,6 +220,11 @@ char const * themeLookLabel(ThemeLook look);
 /// The look named by @p id, or ThemeLook::Curated when @p id matches none.
 ThemeLook themeLookFromId(char const * id);
 
+class ToggleRegistry;
+
+/// Declare the theme preferences, pilot.theme.mode and pilot.theme.look.
+void declareThemeSettings(ToggleRegistry & registry);
+
 /**
  * @brief Whether a Linux desktop names a theme the pilot recognizes.
  *

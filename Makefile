@@ -357,6 +357,12 @@ checktests:
 checkapps:
 	$(WHICH_PYTHON) contrib/lint/check_app_imports.py
 
+# Every setting is declared once with a doc and an owner, no key outlives its
+# expiry date, and every key literal in the sources matches a declaration.
+.PHONY: checktoggles
+checktoggles:
+	$(WHICH_PYTHON) contrib/lint/check_toggles.py
+
 # Run the lint targets concurrently, scaled to the processor count, and keep
 # going on failure so every check reports before make exits non-zero.
 .PHONY: lint
@@ -364,7 +370,8 @@ lint:
 	@$(MAKE) --no-print-directory -j $(NPROC) -k lint_targets
 
 .PHONY: lint_targets
-lint_targets: cformat cinclude flake8 checkascii checktws checktests checkapps
+lint_targets: cformat cinclude flake8 checkascii checktws checktests checkapps \
+	checktoggles
 
 .PHONY: pyformat
 pyformat:

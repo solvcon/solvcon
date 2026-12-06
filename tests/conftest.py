@@ -79,7 +79,17 @@ def pytest_configure(config):
     _saved_config_home = os.environ.get("SOLVCON_CONFIG_HOME")
     _config_home = tempfile.mkdtemp(prefix="solvcon-test-config-")
     os.environ["SOLVCON_CONFIG_HOME"] = _config_home
+    _redirect_settings()
     _reset_theme()
+
+
+def _redirect_settings():
+    """Point the settings registry at the scratch directory too."""
+    # A running pilot loaded the user's settings file before pytest started,
+    # and every save would write that file.
+    from solvcon import core
+    core.ToggleRegistry.instance.load_user_file(
+        os.path.join(_config_home, "settings.json"))
 
 
 def _reset_theme():
@@ -115,5 +125,24 @@ def pytest_collection_finish(session):
 
 def pytest_runtest_setup(item):
     _hide_windows()
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """List the declared settings no test read, the keys that may be dead.
+
+    Each worker of a parallel run holds its own registry, so the report needs
+    a serial run (``PYTEST_JOBS=1``) of the whole suite.
+    """
+    if getattr(config.option, "numprocesses", None):
+        return
+    try:
+        from solvcon import core
+    except ImportError:
+        return
+    unread = core.ToggleRegistry.instance.unread_keys()
+    if unread:
+        terminalreporter.section("settings no test read")
+        for key in unread:
+            terminalreporter.line(key)
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

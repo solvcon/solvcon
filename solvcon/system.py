@@ -51,6 +51,9 @@ def _parse_command_line(argv):
                         default='pilot',
                         choices=['pilot', 'python', 'pytest'],
                         help='mode selection (default = %(default)s)')
+    parser.add_argument('--set', dest='settings', action='append',
+                        default=[], metavar='KEY=VALUE',
+                        help='set a setting for this session (repeatable)')
     # Unknown args (e.g., pytest flags after --mode=pytest) are forwarded to
     # the mode handler instead of erroring out.
     args, extra = parser.parse_known_args(argv[1:])
@@ -127,6 +130,11 @@ def setup_process(argv):
 def enter_main(argv):
     args = _parse_command_line(argv)
     ret = 0
+    if not args.exit:
+        # The environment applies first so that a --set argument wins.
+        from . import setting
+        setting.apply_session()
+        setting.registry().apply_set_arguments(args.settings)
     if args.exit:
         ret = args.exit[0]
     elif args.extra and args.mode != 'pytest':

@@ -2,10 +2,12 @@
 # BSD 3-Clause License, see COPYING
 
 
+import json
 import os
 import re
 import unittest
 
+import solvcon
 from solvcon import testing
 
 try:
@@ -13,7 +15,6 @@ try:
     from solvcon.pilot.base import _gui
     from solvcon.pilot.panel import _profiling
     from PySide6 import QtWidgets
-    from PySide6.QtCore import QSettings
     from PySide6.QtGui import QColor, QPalette
 except ImportError:
     pilot = None
@@ -202,11 +203,30 @@ class ThemePolishTC(unittest.TestCase):
         self.mgr.set_look("system")
         # A new session reads these back through the same store to start on the
         # last chosen theme.
-        path = os.path.join(os.environ["SOLVCON_CONFIG_HOME"], "pilot.ini")
-        self.assertTrue(os.path.isfile(path))
-        settings = QSettings(path, QSettings.IniFormat)
-        self.assertEqual(settings.value("theme/mode"), "dark")
-        self.assertEqual(settings.value("theme/look"), "system")
+        path = os.path.join(os.environ["SOLVCON_CONFIG_HOME"],
+                            "settings.json")
+        with open(path, encoding="utf-8") as fobj:
+            saved = json.load(fobj)["settings"]
+        self.assertEqual(saved["pilot.theme.mode"], "dark")
+        self.assertEqual(saved["pilot.theme.look"], "system")
+
+    def test_session_override_shadows_the_saved_choice(self):
+        reg = solvcon.core.ToggleRegistry.instance
+        self.mgr.set_theme("dark")
+        reg.set("pilot.theme.mode", "light", layer="session",
+                source="--set")
+        try:
+            self.app.processEvents()
+            self.assertEqual(self.mgr.theme_mode, "light")
+            # The user's pick is saved but the override stays in force.
+            self.mgr.set_theme("dark")
+            self.assertEqual(self.mgr.theme_mode, "light")
+            ex = reg.explain("pilot.theme.mode")
+            self.assertEqual(ex["layers"]["user"]["value"], "dark")
+        finally:
+            reg.unset("pilot.theme.mode", layer="session")
+            self.app.processEvents()
+        self.assertEqual(self.mgr.theme_mode, "dark")
 
 
 @testing.requires_live_window

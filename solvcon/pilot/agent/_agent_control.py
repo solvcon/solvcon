@@ -19,6 +19,7 @@ from ... import core
 from ... import agent
 from ...agent import draw
 from ...agent.window import Executor as WindowExecutor
+from ...agent.settings import Executor as SettingsExecutor
 from ...agent.window import view as _view
 
 __all__ = [
@@ -196,14 +197,15 @@ class LiveViewExecutor(_ActiveCanvasExecutor, _view.Executor):
 
 
 def build_control_dispatcher(mgr, renderer=None):
-    """Assemble the draw, window, and view command families into one
-    dispatcher bound to the live pilot.  Every family resolves the active
+    """Assemble the draw, window, view, and settings command families into
+    one dispatcher bound to the live pilot.  Every family resolves the active
     canvas or the MDI area itself, so the caller needs no per-turn rebinding.
     """
     return agent.CommandDispatcher([
         LiveDrawExecutor(mgr, renderer),
         WindowExecutor(PilotWindowManager(mgr)),
-        LiveViewExecutor(mgr)])
+        LiveViewExecutor(mgr),
+        SettingsExecutor(core.ToggleRegistry.instance)])
 
 
 def pilot_scene_context(dispatcher, base):
