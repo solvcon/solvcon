@@ -26,6 +26,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <variant>
@@ -210,6 +211,28 @@ public:
     std::vector<std::string> unread_keys() const;
     void reset_read_marks();
 
+    /// The configuration directory: SOLVCON_CONFIG_HOME, else XDG_CONFIG_HOME/solvcon, else ~/.config/solvcon.
+    static std::string config_home();
+    static std::string default_user_file();
+
+    /**
+     * Read the user layer from a settings file. A missing file is empty; a
+     * malformed file or value is reported as a warning and never raises.
+     */
+    void load_user_file(std::string const & path);
+    /// Load the default user file once per process.
+    void ensure_user_file_loaded();
+    /**
+     * Merge the user-layer keys this process changed into the file, under an
+     * advisory lock, keeping every other key in the file.
+     */
+    void save_user_file(std::string const & path);
+    void save_user_file() { save_user_file(m_user_file.empty() ? default_user_file() : m_user_file); }
+    std::string const & user_file() const { return m_user_file; }
+
+    /// The current format number of the settings file.
+    static constexpr int64_t FILE_FORMAT = 1;
+
 private:
 
     struct Entry
@@ -228,6 +251,8 @@ private:
         std::string key;
         std::optional<ToggleValue> value;
         bool from_text = false;
+        // A value read from the user file is not a change this process made.
+        bool from_file = false;
         ToggleLayer layer = ToggleLayer::Runtime;
         std::string source;
     }; /* end struct Write */
@@ -254,6 +279,11 @@ private:
     mutable std::mutex m_mutex;
     std::map<std::string, Entry> m_entries;
     std::vector<ToggleWarning> m_warnings;
+    // User-layer keys this process changed, for the merge on save.
+    std::set<std::string> m_dirty_user;
+    bool m_user_file_loaded = false;
+    bool m_user_file_readonly = false;
+    std::string m_user_file;
 
 }; /* end class ToggleRegistry */
 

@@ -168,6 +168,9 @@ WrapToggleRegistry::WrapToggleRegistry(pybind11::module & mod, char const * pyna
             [](py::object const &) -> auto &
             { return wrapped_type::instance(); })
         .def_static("valid_key", &wrapped_type::valid_key, py::arg("key"))
+        .def_static("config_home", &wrapped_type::config_home)
+        .def_static("default_user_file", &wrapped_type::default_user_file)
+        .def_readonly_static("FILE_FORMAT", &wrapped_type::FILE_FORMAT)
         //
         ;
 
@@ -243,6 +246,29 @@ WrapToggleRegistry::WrapToggleRegistry(pybind11::module & mod, char const * pyna
         .def("clear_warnings", &wrapped_type::clear_warnings)
         .def("unread_keys", &wrapped_type::unread_keys)
         .def("reset_read_marks", &wrapped_type::reset_read_marks)
+        //
+        ;
+
+    // The user file.
+    (*this)
+        .def("load_user_file", &wrapped_type::load_user_file, py::arg("path"), py::call_guard<py::gil_scoped_release>())
+        .def("ensure_user_file_loaded", &wrapped_type::ensure_user_file_loaded, py::call_guard<py::gil_scoped_release>())
+        .def(
+            "save_user_file",
+            [](wrapped_type & self, std::optional<std::string> const & path)
+            {
+                py::gil_scoped_release const release;
+                if (path)
+                {
+                    self.save_user_file(*path);
+                }
+                else
+                {
+                    self.save_user_file();
+                }
+            },
+            py::arg("path") = py::none())
+        .def_property_readonly("user_file", &wrapped_type::user_file)
         //
         ;
 }

@@ -2,8 +2,13 @@
 # BSD 3-Clause License, see COPYING
 
 
+import json
+import os
+import random
+import tempfile
 import unittest
 
+import solvcon
 from solvcon import core, setting
 from solvcon.setting import Bool, Choice, Int, Real, Setting
 
@@ -140,5 +145,110 @@ class LayerTC(unittest.TestCase):
         self.assertEqual(reg.report(),
                          "pilot.theme.mode = dark  [user: f.json]\n")
 
+
+class FileTC(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "settings.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _write(self, data):
+        with open(self.path, "w", encoding="utf-8") as fobj:
+            fobj.write(data if isinstance(data, str) else json.dumps(data))
+
+    def _read(self):
+        with open(self.path, encoding="utf-8") as fobj:
+            return json.load(fobj)
+
+    def test_round_trip_keeps_unknown_keys(self):
+        self._write({"format": 1, "settings": {
+            "pilot.theme.mode": "dark", "future.key": [1, 2],
+            "other.key": 3}})
+        reg = _reg(_mode(), _flag())
+        reg.load_user_file(self.path)
+        self.assertEqual(reg["pilot.theme.mode"], "dark")
+        self.assertEqual(reg.explain("pilot.theme.mode")["source"],
+                         self.path)
+        reg.set("app.demo.flag", True, layer="user")
+        # Session and runtime values never reach the file.
+        reg.set("pilot.theme.mode", "light", layer="session")
+        reg.save_user_file()
+        self.assertEqual(self._read(), {"format": 1, "settings": {
+            "app.demo.flag": True, "future.key": [1, 2], "other.key": 3,
+            "pilot.theme.mode": "dark"}})
+
+    def test_save_merges_with_another_writer(self):
+        self._write({"format": 1, "settings": {}})
+        one = _reg(_mode(), _flag())
+        two = _reg(_mode(), _flag())
+        one.load_user_file(self.path)
+        two.load_user_file(self.path)
+        one.set("pilot.theme.mode", "dark", layer="user")
+        two.set("app.demo.flag", True, layer="user")
+        one.save_user_file()
+        two.save_user_file()
+        self.assertEqual(self._read()["settings"], {
+            "app.demo.flag": True, "pilot.theme.mode": "dark"})
+        # Unsetting a user value removes it from the file.
+        one.unset("pilot.theme.mode", layer="user")
+        one.save_user_file()
+        self.assertEqual(self._read()["settings"], {"app.demo.flag": True})
+
+    def test_bad_file_never_raises(self):
+        self._write('{"format": 1, "settings": {"pilot.theme.mode": }')
+        reg = _reg(_mode())
+        reg.load_user_file(self.path)
+        self.assertEqual(reg["pilot.theme.mode"], "system")
+        (warning,) = reg.warnings()
+        self.assertIn("line 1 column", warning["message"])
+
+    def test_bad_value_keeps_default(self):
+        self._write({"format": 1, "settings": {"pilot.theme.mode": "blue"}})
+        reg = _reg(_mode())
+        reg.load_user_file(self.path)
+        self.assertEqual(reg["pilot.theme.mode"], "system")
+        self.assertEqual(reg.warnings()[0]["source"], self.path)
+
+    def test_newer_format_is_read_only(self):
+        self._write({"format": 99, "settings": {"pilot.theme.mode": "dark"}})
+        reg = _reg(_mode())
+        reg.load_user_file(self.path)
+        self.assertEqual(reg["pilot.theme.mode"], "dark")
+        reg.set("pilot.theme.mode", "light", layer="user")
+        with self.assertRaisesRegex(RuntimeError, "newer format"):
+            reg.save_user_file()
+
+    def test_parser_survives_mutations(self):
+        text = json.dumps({"format": 1, "settings": {
+            "pilot.theme.mode": "dark", "a.b": [1, {"c": "\u00e9"}],
+            "a.n": -1.5e3}})
+        rng = random.Random(1022)
+        alphabet = '{}[]",:\\0123456789.eE+-truefalsn \t\n\u00e9'
+        for _ in range(2000):
+            chars = list(text)
+            for _ in range(rng.randint(1, 4)):
+                pos = rng.randrange(len(chars))
+                op = rng.randrange(3)
+                if op == 0:
+                    del chars[pos]
+                elif op == 1:
+                    chars.insert(pos, rng.choice(alphabet))
+                else:
+                    chars[pos] = rng.choice(alphabet)
+            self._write("".join(chars))
+            reg = _reg(_mode())
+            reg.load_user_file(self.path)
+            self.assertIn(reg["pilot.theme.mode"], ("system", "dark"))
+        self._write("[" * 100000)
+        reg = _reg(_mode())
+        reg.load_user_file(self.path)
+        self.assertIn("too deep", reg.warnings()[0]["message"])
+
+    def test_config_home_matches_python(self):
+        self.assertEqual(core.ToggleRegistry.config_home(),
+                         solvcon.config.Config.config_home())
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:

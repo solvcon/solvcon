@@ -4,13 +4,24 @@
  */
 
 #include <solvcon/toggle/registry.hpp>
+#include <solvcon/toggle/json.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <sstream>
 #include <system_error>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif // _WIN32
 
 namespace solvcon
 {
@@ -83,6 +94,117 @@ std::string toggle_value_text(ToggleValue const & value)
 
 static bool is_lower_alpha(char c) { return c >= 'a' && c <= 'z'; }
 static bool is_digit(char c) { return c >= '0' && c <= '9'; }
+
+static std::optional<ToggleValue> json_to_value(JsonValue const & json)
+{
+    if (json.is_bool())
+    {
+        return ToggleValue(json.as_bool());
+    }
+    if (json.is_int())
+    {
+        return ToggleValue(json.as_int());
+    }
+    if (json.is_real())
+    {
+        return ToggleValue(json.as_real());
+    }
+    if (json.is_string())
+    {
+        return ToggleValue(json.as_string());
+    }
+    return std::nullopt;
+}
+
+static JsonValue value_to_json(ToggleValue const & value)
+{
+    return std::visit([](auto const & v)
+                      { return JsonValue(v); },
+                      value);
+}
+
+static std::string read_file(std::string const & path, bool & exists)
+{
+    std::ifstream stream(path, std::ios::binary); // NOLINT(misc-const-correctness)
+    exists = stream.good();
+    if (!exists)
+    {
+        return {};
+    }
+    std::ostringstream buffer;
+    buffer << stream.rdbuf();
+    return buffer.str();
+}
+
+static std::string getenv_string(char const * name)
+{
+#ifdef _WIN32
+    // MSVC rejects std::getenv as unsafe (C4996), which /WX makes an error.
+    char * value = nullptr;
+    size_t size = 0;
+    if (_dupenv_s(&value, &size, name) != 0 || value == nullptr)
+    {
+        return {};
+    }
+    std::string out(value);
+    std::free(value);
+    return out;
+#else // _WIN32
+    // NOLINTNEXTLINE(concurrency-mt-unsafe) Read once at startup, never written by solvcon.
+    char const * value = std::getenv(name);
+    return value == nullptr ? std::string() : std::string(value);
+#endif // _WIN32
+}
+
+namespace
+{
+
+/**
+ * Advisory lock on a sibling lock file, held for one save. On a file system
+ * without working locks the open or the lock fails and the save proceeds;
+ * the remaining race is two saves in the same instant.
+ */
+class FileLock
+{
+
+public:
+
+    // Windows takes no lock, so the path goes unused there.
+    explicit FileLock([[maybe_unused]] std::string const & path)
+#ifndef _WIN32
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
+        : m_fd(::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0644))
+#endif // _WIN32
+    {
+#ifndef _WIN32
+        if (m_fd >= 0)
+        {
+            ::flock(m_fd, LOCK_EX);
+        }
+#endif // _WIN32
+    }
+    FileLock(FileLock const &) = delete;
+    FileLock(FileLock &&) = delete;
+    FileLock & operator=(FileLock const &) = delete;
+    FileLock & operator=(FileLock &&) = delete;
+    ~FileLock()
+    {
+#ifndef _WIN32
+        if (m_fd >= 0)
+        {
+            ::flock(m_fd, LOCK_UN);
+            ::close(m_fd);
+        }
+#endif // _WIN32
+    }
+
+private:
+
+    int m_fd = -1;
+
+}; /* end class FileLock */
+
+} /* end namespace */
 
 ToggleRegistry & ToggleRegistry::instance()
 {
@@ -441,6 +563,11 @@ void ToggleRegistry::apply_locked(Write const & write, bool lenient)
             fail("does not match the key grammar");
             return;
         }
+        // A file may hold keys of other versions; saving keeps them.
+        if (write.from_file)
+        {
+            return;
+        }
         fail("is not declared");
         return;
     }
@@ -463,6 +590,10 @@ void ToggleRegistry::apply_locked(Write const & write, bool lenient)
 
     entry.slots[layer] = std::move(value);
     entry.sources[layer] = entry.slots[layer] ? write.source : std::string();
+    if (write.layer == ToggleLayer::User && !write.from_file)
+    {
+        m_dirty_user.insert(key);
+    }
     recompute_locked(entry);
 }
 
@@ -551,6 +682,200 @@ void ToggleRegistry::reset_read_marks()
     for (auto & [key, entry] : m_entries)
     {
         entry.read = false;
+    }
+}
+
+std::string ToggleRegistry::config_home()
+{
+    std::string home = getenv_string("SOLVCON_CONFIG_HOME");
+    if (!home.empty())
+    {
+        return home;
+    }
+    std::string base = getenv_string("XDG_CONFIG_HOME");
+    if (base.empty())
+    {
+        std::string user = getenv_string("HOME"); // NOLINT(misc-const-correctness) Windows falls back.
+#ifdef _WIN32
+        if (user.empty())
+        {
+            user = getenv_string("USERPROFILE");
+        }
+#endif // _WIN32
+        base = (std::filesystem::path(user) / ".config").string();
+    }
+    return (std::filesystem::path(base) / "solvcon").string();
+}
+
+std::string ToggleRegistry::default_user_file()
+{
+    return (std::filesystem::path(config_home()) / "settings.json").string();
+}
+
+void ToggleRegistry::load_user_file(std::string const & path)
+{
+    {
+        std::scoped_lock const guard(m_mutex);
+        m_user_file = path;
+        m_user_file_loaded = true;
+        m_user_file_readonly = false;
+    }
+    bool exists = false;
+    std::string const text = read_file(path, exists);
+    if (!exists)
+    {
+        return;
+    }
+    auto warn = [this, &path](std::string const & key, std::string const & message)
+    {
+        std::scoped_lock const guard(m_mutex);
+        warn_locked(key, path, message);
+    };
+    JsonValue doc;
+    try
+    {
+        doc = JsonValue::parse(text);
+    }
+    catch (JsonError const & e)
+    {
+        warn("", e.what());
+        return;
+    }
+    if (!doc.is_object())
+    {
+        warn("", "expected a JSON object");
+        return;
+    }
+    JsonValue::object_type const & top = doc.as_object();
+    auto const format = top.find("format");
+    if (format == top.end() || !format->second.is_int())
+    {
+        warn("", "missing the integer \"format\"");
+    }
+    else if (format->second.as_int() > FILE_FORMAT)
+    {
+        // A newer version wrote the file; read what this version knows, but never write it back.
+        warn("", std::format("format {} is newer than {}; the file is read only", format->second.as_int(), FILE_FORMAT));
+        std::scoped_lock const guard(m_mutex);
+        m_user_file_readonly = true;
+    }
+    auto const settings = top.find("settings");
+    if (settings == top.end())
+    {
+        return;
+    }
+    if (!settings->second.is_object())
+    {
+        warn("", "\"settings\" is not an object");
+        return;
+    }
+    for (auto const & [key, json] : settings->second.as_object())
+    {
+        std::optional<ToggleValue> const value = json_to_value(json);
+        if (!value)
+        {
+            if (!json.is_null())
+            {
+                warn(key, "expected a scalar value");
+            }
+            continue;
+        }
+        submit(Write{.key = key, .value = value, .from_file = true, .layer = ToggleLayer::User, .source = path}, true);
+    }
+}
+
+void ToggleRegistry::ensure_user_file_loaded()
+{
+    {
+        std::scoped_lock const guard(m_mutex);
+        if (m_user_file_loaded)
+        {
+            return;
+        }
+    }
+    load_user_file(default_user_file());
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) Collect, lock, merge and replace in one place.
+void ToggleRegistry::save_user_file(std::string const & path)
+{
+    std::map<std::string, std::optional<ToggleValue>> changes;
+    {
+        std::scoped_lock const guard(m_mutex);
+        if (m_user_file_readonly && path == m_user_file)
+        {
+            throw std::runtime_error(std::format("ToggleRegistry: \"{}\" has a newer format and is not written", path));
+        }
+        for (std::string const & key : m_dirty_user)
+        {
+            auto const user = static_cast<size_t>(ToggleLayer::User);
+            changes[key] = m_entries.at(key).slots[user];
+        }
+    }
+
+    std::filesystem::path const target(path);
+    if (target.has_parent_path())
+    {
+        std::filesystem::create_directories(target.parent_path());
+    }
+    FileLock const lock(path + ".lock");
+
+    // Re-read under the lock and merge only this process's changes, so a
+    // concurrent pilot or job keeps the keys it saved.
+    JsonValue::object_type top;
+    JsonValue::object_type settings;
+    bool exists = false;
+    std::string const text = read_file(path, exists);
+    if (exists)
+    {
+        try
+        {
+            JsonValue const doc = JsonValue::parse(text);
+            if (doc.is_object())
+            {
+                top = doc.as_object();
+                auto const it = top.find("settings");
+                if (it != top.end() && it->second.is_object())
+                {
+                    settings = it->second.as_object();
+                }
+            }
+        }
+        catch (JsonError const &)
+        {
+            // Keep the unreadable file for the user instead of losing it.
+            std::filesystem::copy_file(target, path + ".bad", std::filesystem::copy_options::overwrite_existing);
+        }
+    }
+    for (auto const & [key, value] : changes)
+    {
+        if (value)
+        {
+            settings[key] = value_to_json(*value);
+        }
+        else
+        {
+            settings.erase(key);
+        }
+    }
+    top["format"] = JsonValue(FILE_FORMAT);
+    top["settings"] = JsonValue(std::move(settings));
+
+    std::string const tmp = std::format("{}.tmp", path);
+    {
+        std::ofstream stream(tmp, std::ios::binary | std::ios::trunc);
+        stream << JsonValue(std::move(top)).dump();
+        if (!stream)
+        {
+            throw std::runtime_error(std::format("ToggleRegistry: cannot write \"{}\"", tmp));
+        }
+    }
+    std::filesystem::rename(tmp, target);
+
+    std::scoped_lock const guard(m_mutex);
+    for (auto const & [key, value] : changes)
+    {
+        m_dirty_user.erase(key);
     }
 }
 
