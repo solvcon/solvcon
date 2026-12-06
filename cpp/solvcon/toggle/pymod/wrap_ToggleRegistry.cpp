@@ -35,6 +35,11 @@ inline ToggleType type_from_name(std::string const & name)
     return enum_from_name(name, std::array{ToggleType::Bool, ToggleType::Int, ToggleType::Real, ToggleType::String, ToggleType::Choice}, &toggle_type_name, "type");
 }
 
+inline ToggleMode mode_from_name(std::string const & name)
+{
+    return enum_from_name(name, std::array{ToggleMode::Live, ToggleMode::Latched, ToggleMode::Lookup}, &toggle_mode_name, "mode");
+}
+
 inline ToggleLayer layer_from_name(std::string const & name)
 {
     return enum_from_name(name, std::array{ToggleLayer::Default, ToggleLayer::User, ToggleLayer::Session, ToggleLayer::Runtime, ToggleLayer::Test}, &toggle_layer_name, "layer");
@@ -57,7 +62,7 @@ ToggleSpec make_spec(pybind11::kwargs const & kw)
     };
     for (auto const & item : kw)
     {
-        static std::set<std::string> const known{"key", "type", "default", "doc", "owner", "category", "min", "max", "choices", "layers", "gui_only"};
+        static std::set<std::string> const known{"key", "type", "default", "doc", "owner", "category", "mode", "min", "max", "choices", "layers", "gui_only"};
         auto const name = item.first.cast<std::string>();
         if (!known.contains(name))
         {
@@ -82,6 +87,10 @@ ToggleSpec make_spec(pybind11::kwargs const & kw)
     if (py::object const v = take("category"); !v.is_none())
     {
         spec.category = category_from_name(v.cast<std::string>());
+    }
+    if (py::object const v = take("mode"); !v.is_none())
+    {
+        spec.mode = mode_from_name(v.cast<std::string>());
     }
     if (py::object const v = take("min"); !v.is_none())
     {
@@ -120,6 +129,7 @@ pybind11::dict spec_to_dict(ToggleSpec const & spec)
     out["doc"] = spec.doc;
     out["owner"] = spec.owner;
     out["category"] = toggle_category_name(spec.category);
+    out["mode"] = toggle_mode_name(spec.mode);
     out["min"] = spec.min_value ? py::cast(*spec.min_value) : py::none();
     out["max"] = spec.max_value ? py::cast(*spec.max_value) : py::none();
     out["choices"] = spec.choices;
@@ -350,6 +360,7 @@ pybind11::dict WrapToggleRegistry::explain(wrapped_type const & self, std::strin
         }
     }
     out["layers"] = layers;
+    out["restart_pending"] = ex.restart_pending;
     out["spec"] = detail::spec_to_dict(ex.spec);
     return out;
 }

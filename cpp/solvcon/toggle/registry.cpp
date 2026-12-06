@@ -44,6 +44,20 @@ char const * toggle_type_name(ToggleType type)
     return "unknown";
 }
 
+char const * toggle_mode_name(ToggleMode mode)
+{
+    switch (mode)
+    {
+    case ToggleMode::Live:
+        return "live";
+    case ToggleMode::Latched:
+        return "latched";
+    case ToggleMode::Lookup:
+        return "lookup";
+    }
+    return "unknown";
+}
+
 char const * toggle_layer_name(ToggleLayer layer)
 {
     switch (layer)
@@ -288,6 +302,10 @@ void ToggleRegistry::check_spec(ToggleSpec const & spec)
             fail("choice names must be unique");
         }
     }
+    if (spec.mode == ToggleMode::Live && spec.type == ToggleType::String)
+    {
+        fail("a string cannot be live; use lookup or latched");
+    }
     if (spec.min_value && spec.max_value && *spec.min_value > *spec.max_value)
     {
         fail("the minimum exceeds the maximum");
@@ -457,7 +475,7 @@ void ToggleRegistry::declare_locked(ToggleSpec spec)
     if (existing != m_entries.end())
     {
         ToggleSpec const & old = existing->second.spec;
-        if (old.type != spec.type || old.default_value != spec.default_value || old.choices != spec.choices || old.min_value != spec.min_value || old.max_value != spec.max_value || old.layers != spec.layers || old.category != spec.category || old.gui_only != spec.gui_only)
+        if (old.type != spec.type || old.default_value != spec.default_value || old.mode != spec.mode || old.choices != spec.choices || old.min_value != spec.min_value || old.max_value != spec.max_value || old.layers != spec.layers || old.category != spec.category || old.gui_only != spec.gui_only)
         {
             throw std::invalid_argument(std::format(
                 "ToggleRegistry::declare: key \"{}\" is already declared differently", spec.key));
@@ -471,8 +489,13 @@ void ToggleRegistry::declare_locked(ToggleSpec spec)
     entry.spec = std::move(spec);
     entry.slots[0] = entry.spec.default_value;
     entry.sources[0] = "declaration";
+    if (entry.spec.mode != ToggleMode::Lookup && entry.spec.type != ToggleType::String)
+    {
+        entry.reg = &m_registers.emplace_back(0);
+    }
 
     recompute_locked(entry);
+    store_register(entry);
 }
 
 bool ToggleRegistry::declared(std::string const & key) const
@@ -513,6 +536,10 @@ ToggleValue ToggleRegistry::get_locked(std::string const & key) const
 {
     Entry const & entry = entry_locked(key);
     entry.read = true;
+    if (entry.spec.mode == ToggleMode::Latched)
+    {
+        entry.latched = true;
+    }
     return entry.effective;
 }
 
@@ -552,6 +579,36 @@ void ToggleRegistry::recompute_locked(Entry & entry)
             return;
         }
     }
+}
+
+void ToggleRegistry::store_register(Entry const & entry)
+{
+    if (entry.reg == nullptr)
+    {
+        return;
+    }
+    uint64_t bits = 0;
+    switch (entry.spec.type)
+    {
+    case ToggleType::Bool:
+        bits = std::get<bool>(entry.effective) ? 1 : 0;
+        break;
+    case ToggleType::Int:
+        bits = std::bit_cast<uint64_t>(std::get<int64_t>(entry.effective));
+        break;
+    case ToggleType::Real:
+        bits = std::bit_cast<uint64_t>(std::get<double>(entry.effective));
+        break;
+    case ToggleType::Choice:
+    {
+        auto const it = std::ranges::find(entry.spec.choices, std::get<std::string>(entry.effective));
+        bits = static_cast<uint64_t>(std::distance(entry.spec.choices.begin(), it));
+        break;
+    }
+    case ToggleType::String:
+        return;
+    }
+    entry.reg->store(bits, std::memory_order_relaxed);
 }
 
 void ToggleRegistry::warn_locked(std::string const & key, std::string const & source, std::string const & message)
@@ -608,6 +665,30 @@ std::optional<ToggleChange> ToggleRegistry::apply_locked(Write const & write, bo
         }
     }
 
+    // A test owns the process while it runs, so its layer reopens the latch and
+    // the next read latches the value the test put in force.
+    if (entry.latched && write.layer == ToggleLayer::Test)
+    {
+        entry.latched = false;
+    }
+    if (entry.latched)
+    {
+        if (write.layer != ToggleLayer::User)
+        {
+            return fail("the key is latched; the change could never take effect");
+        }
+        entry.slots[layer] = value;
+        entry.sources[layer] = value ? write.source : std::string();
+        if (!write.from_file)
+        {
+            m_dirty_user.insert(key);
+        }
+        // The next start reads the saved value, or the default once it is reset.
+        ToggleValue const & next = value ? *value : entry.spec.default_value;
+        entry.restart_pending = next != entry.effective;
+        return std::nullopt;
+    }
+
     entry.slots[layer] = std::move(value);
     entry.sources[layer] = entry.slots[layer] ? write.source : std::string();
     if (write.layer == ToggleLayer::User && !write.from_file)
@@ -620,6 +701,7 @@ std::optional<ToggleChange> ToggleRegistry::apply_locked(Write const & write, bo
     {
         return std::nullopt;
     }
+    store_register(entry);
     return ToggleChange{
         .key = key,
         .old_value = old_value,
@@ -669,6 +751,7 @@ ToggleExplanation ToggleRegistry::explain(std::string const & key) const
     out.default_value = entry.spec.default_value;
     out.layer_values = entry.slots;
     out.layer_sources = entry.sources;
+    out.restart_pending = entry.restart_pending;
     out.spec = entry.spec;
     return out;
 }

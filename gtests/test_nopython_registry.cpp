@@ -20,6 +20,13 @@ namespace solvcon
 namespace detail
 {
 
+enum class DrawTool : uint8_t
+{
+    Select,
+    Line,
+    Rectangle,
+}; /* end enum class DrawTool */
+
 ToggleSpec make_bool(std::string key)
 {
     return ToggleSpec{.key = std::move(key), .type = ToggleType::Bool, .default_value = false, .doc = "A flag.", .owner = "test"};
@@ -100,6 +107,63 @@ TEST(ToggleRegistryTest, unread_keys)
     reg.declare(make_bool("a.unread"));
     reg.get("a.read");
     EXPECT_EQ(reg.unread_keys(), std::vector<std::string>{"a.unread"});
+}
+
+TEST(ToggleRegistryTest, handle_reads_live_value)
+{
+    ToggleRegistry reg;
+    reg.declare(make_bool("solver.check_cfl"));
+    ToggleHandle<bool> const h = reg.handle<bool>("solver.check_cfl");
+    EXPECT_FALSE(h.load());
+    reg.set("solver.check_cfl", true);
+    EXPECT_TRUE(h.load());
+    reg.set("solver.check_cfl", false, ToggleLayer::Test);
+    EXPECT_FALSE(h.load());
+    reg.unset("solver.check_cfl", ToggleLayer::Test);
+    EXPECT_TRUE(h.load());
+}
+
+TEST(ToggleRegistryTest, handle_rejects_wrong_type_or_mode)
+{
+    ToggleRegistry reg;
+    reg.declare(make_bool("a.flag"));
+    ToggleSpec spec = make_int("a.lookup", 1);
+    spec.mode = ToggleMode::Lookup;
+    reg.declare(spec);
+    EXPECT_THROW(reg.handle<int64_t>("a.flag"), std::invalid_argument);
+    EXPECT_THROW(reg.handle<int64_t>("a.lookup"), std::invalid_argument);
+    EXPECT_THROW(reg.handle<bool>("a.missing"), std::out_of_range);
+}
+
+TEST(ToggleRegistryTest, choice_handle_reads_enum)
+{
+    ToggleRegistry reg;
+    reg.declare(ToggleSpec{
+        .key = "pilot.draw.tool",
+        .type = ToggleType::Choice,
+        .default_value = std::string("select"),
+        .doc = "The active draw tool.",
+        .owner = "pilot.draw",
+        .category = ToggleCategory::Preference,
+        .choices = {"select", "line", "rectangle"},
+    });
+    ToggleHandle<DrawTool> const h = reg.handle<DrawTool>("pilot.draw.tool");
+    EXPECT_EQ(h.load(), DrawTool::Select);
+    reg.set("pilot.draw.tool", std::string("rectangle"), ToggleLayer::User);
+    EXPECT_EQ(h.load(), DrawTool::Rectangle);
+    EXPECT_EQ(reg.choice_index("pilot.draw.tool"), 2);
+}
+
+TEST(ToggleRegistryTest, registers_keep_their_address)
+{
+    ToggleRegistry reg;
+    reg.declare(make_int("a.first", 7));
+    ToggleHandle<int64_t> const h = reg.handle<int64_t>("a.first");
+    for (int i = 0; i < 1000; ++i)
+    {
+        reg.declare(make_int("b.k" + std::to_string(i), i));
+    }
+    EXPECT_EQ(h.load(), 7);
 }
 
 TEST(ToggleRegistryTest, snapshot_reads_values)

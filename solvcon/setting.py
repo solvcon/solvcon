@@ -78,7 +78,7 @@ class Real(_Number):
 
 
 class String(_Type):
-    """Free text."""
+    """Free text. A string cannot be live; declare it lookup or latched."""
 
     name = 'string'
 
@@ -109,12 +109,14 @@ class Setting(object):
     """
 
     def __init__(self, key, type, default, doc, owner, category='ops',
-                 layers=None, gui_only=False):
+                 mode=None, layers=None, gui_only=False):
         self.key = key
         self.type = type
         self.default = default
         self._extra = {
             'doc': doc, 'owner': owner, 'category': category,
+            'mode': mode or ('lookup' if isinstance(type, String)
+                             else 'live'),
             'layers': layers, 'gui_only': gui_only,
         }
 
@@ -180,6 +182,8 @@ def explain(key, reg=None):
     for layer, slot in ex['layers'].items():
         source = f"  {slot['source']}" if slot['source'] else ""
         lines.append(f"  {layer:8s} {slot['value']!r}{source}")
+    if ex['restart_pending']:
+        lines.append("  a saved change takes effect after restart")
     lines.append(f"  {ex['spec']['doc']} (owner {ex['spec']['owner']})")
     return "\n".join(lines)
 
