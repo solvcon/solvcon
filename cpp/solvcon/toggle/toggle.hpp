@@ -53,6 +53,8 @@ enum class ToggleCategory : uint8_t
     Release,
     Ops,
     Experiment,
+    Preference,
+    Debug,
 }; /* end enum class ToggleCategory */
 
 template <typename T>

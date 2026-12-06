@@ -78,6 +78,7 @@ add_executable(
     test_nopython_inout.cpp
     test_nopython_json.cpp
     test_nopython_toggle.cpp
+    test_nopython_registry.cpp
     test_nopython_radixtree.cpp
     test_nopython_callprofiler.cpp
     test_nopython_serializable.cpp

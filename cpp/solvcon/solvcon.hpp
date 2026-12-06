@@ -17,6 +17,7 @@
 #include <solvcon/grid.hpp>
 #include <solvcon/mesh/mesh.hpp>
 #include <solvcon/toggle/toggle.hpp>
+#include <solvcon/toggle/registry.hpp>
 #include <solvcon/transform/transform.hpp>
 
 // TODO Add MSVC case once sanitizer can be default turned on for CI testing

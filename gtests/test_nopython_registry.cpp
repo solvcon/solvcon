@@ -1,0 +1,92 @@
+/*
+ * Copyright (c) 2026, solvcon team <contact@solvcon.net>
+ * BSD 3-Clause License, see COPYING
+ */
+
+#include <gtest/gtest.h>
+
+#ifdef Py_PYTHON_H
+#error "Python.h should not be included."
+#endif
+
+#include <solvcon/toggle/registry.hpp>
+
+#include <string>
+
+namespace solvcon
+{
+
+namespace detail
+{
+
+ToggleSpec make_bool(std::string key)
+{
+    return ToggleSpec{.key = std::move(key), .type = ToggleType::Bool, .default_value = false, .doc = "A flag.", .owner = "test"};
+}
+
+ToggleSpec make_int(std::string key, int64_t value)
+{
+    return ToggleSpec{.key = std::move(key), .type = ToggleType::Int, .default_value = value, .doc = "A count.", .owner = "test"};
+}
+
+TEST(ToggleRegistryTest, higher_layer_wins)
+{
+    ToggleRegistry reg;
+    reg.declare(make_int("solver.sub_iterations", 1));
+    reg.set("solver.sub_iterations", int64_t{2}, ToggleLayer::User, "settings.json");
+    reg.set("solver.sub_iterations", int64_t{3}, ToggleLayer::Session, "--set");
+    EXPECT_EQ(reg.get_as<int64_t>("solver.sub_iterations"), 3);
+    reg.unset("solver.sub_iterations", ToggleLayer::Session);
+    EXPECT_EQ(reg.get_as<int64_t>("solver.sub_iterations"), 2);
+    ToggleExplanation const ex = reg.explain("solver.sub_iterations");
+    EXPECT_EQ(ex.layer, ToggleLayer::User);
+    EXPECT_EQ(ex.source, "settings.json");
+    EXPECT_EQ(std::get<int64_t>(ex.default_value), 1);
+}
+
+TEST(ToggleRegistryTest, write_is_validated)
+{
+    ToggleRegistry reg;
+    ToggleSpec spec = make_int("a.n", 4);
+    spec.min_value = 1;
+    spec.max_value = 64;
+    reg.declare(spec);
+    reg.declare(make_bool("a.flag"));
+    EXPECT_THROW(reg.set("a.n", int64_t{65}), std::invalid_argument);
+    EXPECT_THROW(reg.set("a.flag", int64_t{1}), std::invalid_argument);
+    EXPECT_EQ(reg.get_as<int64_t>("a.n"), 4);
+    reg.set_text("a.n", "8", ToggleLayer::Session);
+    EXPECT_EQ(reg.get_as<int64_t>("a.n"), 8);
+}
+
+TEST(ToggleRegistryTest, choice_reads_name_and_index)
+{
+    ToggleRegistry reg;
+    reg.declare(ToggleSpec{
+        .key = "pilot.draw.tool",
+        .type = ToggleType::Choice,
+        .default_value = std::string("select"),
+        .doc = "The active draw tool.",
+        .owner = "pilot.draw",
+        .category = ToggleCategory::Preference,
+        .choices = {"select", "line", "rectangle"},
+    });
+    reg.set("pilot.draw.tool", "rectangle", ToggleLayer::User);
+    EXPECT_EQ(reg.get_as<std::string>("pilot.draw.tool"), "rectangle");
+    EXPECT_EQ(reg.choice_index("pilot.draw.tool"), 2);
+}
+
+TEST(ToggleRegistryTest, unread_keys)
+{
+    ToggleRegistry reg;
+    reg.declare(make_bool("a.read"));
+    reg.declare(make_bool("a.unread"));
+    reg.get("a.read");
+    EXPECT_EQ(reg.unread_keys(), std::vector<std::string>{"a.unread"});
+}
+
+} /* end namespace detail */
+
+} /* end namespace solvcon */
+
+// vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:
