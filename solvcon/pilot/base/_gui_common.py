@@ -222,7 +222,7 @@ def setup_app_subwindow(subwindow, mgr, app_config):
     detacher = SubWindowDetacher(subwindow, mgr)
     keep_filling(subwindow, mgr.mdiArea)
     strip = getattr(subwindow.widget(), 'strip', None)
-    if _pcore.chrome_enabled() and strip is not None:
+    if strip is not None:
         # The bar of the sub-window carries the problem in full. A window
         # of its own has a native title a grab leaves out, so the strip
         # says the problem there.

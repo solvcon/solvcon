@@ -121,7 +121,6 @@ list_of_rthreadmanager = [
 
 # RChromeStyle.hpp/.cpp
 list_of_rchromestyle = [
-    'chrome_enabled',
     'chrome_metrics',
     'chrome_detach_rect',
 ]

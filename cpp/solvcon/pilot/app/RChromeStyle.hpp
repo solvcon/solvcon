@@ -51,12 +51,6 @@ struct ChromeMetrics
 }; /* end struct ChromeMetrics */
 
 /**
- * Whether the pilot draws its own chrome: true unless the environment
- * variable SOLVCON_PILOT_CHROME is "native".
- */
-bool chrome_enabled();
-
-/**
  * The title bar and frame of an MDI sub-window, drawn from the palette.
  *
  * The platform style draws the bar of a sub-window as a window of its own,
@@ -137,8 +131,8 @@ private:
 }; /* end class RChromeFilter */
 
 /**
- * Draw the sub-windows of @p area in RChromeStyle when chrome_enabled(). The
- * style and the filter are children of the area.
+ * Draw the sub-windows of @p area in RChromeStyle. The style and the filter
+ * are children of the area.
  */
 void install_chrome(QMdiArea * area);
 

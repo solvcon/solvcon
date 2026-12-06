@@ -239,11 +239,6 @@ void draw_button(QPainter * painter, QRect const & box, int slot, bool restore, 
 
 } /* end namespace */
 
-bool chrome_enabled()
-{
-    return qgetenv("SOLVCON_PILOT_CHROME") != "native";
-}
-
 RChromeStyle::RChromeStyle(QStyle * base)
     : QProxyStyle(base)
 {
@@ -780,7 +775,7 @@ bool RChromeFilter::eventFilter(QObject * watched, QEvent * event)
 
 void install_chrome(QMdiArea * area)
 {
-    if (area == nullptr || !chrome_enabled())
+    if (area == nullptr)
     {
         return;
     }
