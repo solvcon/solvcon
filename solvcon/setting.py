@@ -18,7 +18,9 @@ session, runtime, test), and :func:`explain` tells which layer set a value::
 """
 
 
+import contextlib
 import json
+import os
 
 from . import core
 
@@ -32,7 +34,13 @@ __all__ = [
     'Setting',
     'registry',
     'declare',
+    'declare_family',
     'ns',
+    'batch',
+    'override',
+    'consume_set_arguments',
+    'apply_session',
+    'settle',
     'explain',
     'report',
     'run_record',
@@ -109,7 +117,7 @@ class Setting(object):
     """
 
     def __init__(self, key, type, default, doc, owner, category='ops',
-                 mode=None, layers=None, gui_only=False):
+                 mode=None, expires=None, layers=None, gui_only=False):
         self.key = key
         self.type = type
         self.default = default
@@ -117,7 +125,7 @@ class Setting(object):
             'doc': doc, 'owner': owner, 'category': category,
             'mode': mode or ('lookup' if isinstance(type, String)
                              else 'live'),
-            'layers': layers, 'gui_only': gui_only,
+            'expires': expires, 'layers': layers, 'gui_only': gui_only,
         }
 
     def fields(self):
@@ -137,6 +145,15 @@ def declare(settings, reg=None):
     reg = registry() if reg is None else reg
     for setting in settings:
         reg.declare(**setting.fields())
+
+
+def declare_family(pattern, template, reg=None):
+    """Declare every key under ``pattern`` (``prefix.*``) from the
+    :class:`Setting` ``template``, whose own key is ignored."""
+    reg = registry() if reg is None else reg
+    fields = template.fields()
+    del fields['key']
+    reg.declare_family(pattern, **fields)
 
 
 class _Namespace(object):
@@ -171,6 +188,86 @@ class _Namespace(object):
 def ns(prefix, reg=None):
     """Return an attribute view of the keys under ``prefix``."""
     return _Namespace(registry() if reg is None else reg, prefix)
+
+
+@contextlib.contextmanager
+def batch(reg=None):
+    """Apply the writes of the block in one step when it exits, firing each
+    changed key once. An exception drops the buffered writes."""
+    reg = registry() if reg is None else reg
+    reg.begin_batch()
+    try:
+        yield reg
+    except BaseException:
+        reg.abort_batch()
+        raise
+    reg.end_batch()
+
+
+@contextlib.contextmanager
+def override(key, value, reg=None):
+    """Set ``key`` in the test layer for the length of the block."""
+    reg = registry() if reg is None else reg
+    reg.set(key, value, layer='test', source='override')
+    try:
+        yield reg
+    finally:
+        reg.unset(key, layer='test')
+
+
+def consume_set_arguments(argv):
+    """Split ``--set key=value`` (or ``--set=key=value``) out of ``argv``.
+
+    :return: The remaining arguments and the ``key=value`` texts, in order.
+    """
+    rest, sets = [], []
+    it = iter(argv)
+    for arg in it:
+        if arg == '--set':
+            try:
+                sets.append(next(it))
+            except StopIteration:
+                raise ValueError("--set expects key=value") from None
+        elif arg.startswith('--set='):
+            sets.append(arg[len('--set='):])
+        else:
+            rest.append(arg)
+    return rest, sets
+
+
+def apply_session(argv=None, environ=None, reg=None):
+    """Apply ``SOLVCON_SETTINGS`` and then the ``--set`` arguments to the
+    session layer, so an argument wins over the environment.
+
+    :return: ``argv`` without the ``--set`` arguments.
+    """
+    reg = registry() if reg is None else reg
+    environ = os.environ if environ is None else environ
+    text = environ.get('SOLVCON_SETTINGS', '')
+    if text:
+        reg.apply_session_json(text)
+    rest, sets = consume_set_arguments([] if argv is None else argv)
+    reg.apply_set_arguments(sets)
+    return rest
+
+
+def settle(reg=None):
+    """End startup: settle the registry and return what the user must hear,
+    one line per rejected value and per value that matches no setting.
+
+    The warnings are cleared once read, so each is told once.
+    """
+    reg = registry() if reg is None else reg
+    lines = []
+    for warning in reg.warnings():
+        where = f" ({warning['source']})" if warning['source'] else ""
+        key = warning['key'] or "settings"
+        lines.append(f"{key}{where}: {warning['message']}")
+    reg.clear_warnings()
+    for key in reg.settle():
+        lines.append(f"{key}: matches no declared setting; the value is "
+                     f"ignored")
+    return lines
 
 
 def explain(key, reg=None):

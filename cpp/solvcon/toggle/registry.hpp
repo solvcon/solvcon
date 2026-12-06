@@ -34,6 +34,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -129,6 +130,8 @@ struct ToggleSpec
     std::optional<double> max_value{};
     /// The names of a choice, in index order.
     std::vector<std::string> choices{};
+    /// Removal date as YYYY-MM-DD; required for release and experiment keys.
+    std::string expires{};
     /// Bit mask of the layers allowed to set the key.
     uint8_t layers = TOGGLE_ALL_LAYERS;
     /// Read only on a GUI path, so a headless coverage run does not flag it.
@@ -323,9 +326,19 @@ public:
 
     /**
      * Declare a setting. A second declaration with the same type and default
-     * is idempotent; any other difference is an error.
+     * is idempotent; any other difference is an error. Pending values for the
+     * key are validated and applied.
      */
     void declare(ToggleSpec spec);
+
+    /**
+     * Declare a family of keys made at runtime. The pattern ends in ".*";
+     * every key under the prefix is declared from the template on first use.
+     */
+    void declare_family(std::string const & pattern, ToggleSpec spec);
+
+    /// Map a removed key to its replacement until the given date.
+    void retire(std::string const & old_key, std::string const & new_key, std::string const & until);
 
     bool declared(std::string const & key) const;
     std::vector<std::string> keys() const;
@@ -346,7 +359,8 @@ public:
      * Set a value in a layer.
      *
      * The value is validated against the declaration and an invalid value
-     * raises, and so does a write to an undeclared key.
+     * raises. A write to an undeclared key is held as pending until the key
+     * is declared, or raises once the registry has settled.
      */
     void set(std::string const & key, ToggleValue const & value, ToggleLayer layer = ToggleLayer::Runtime, std::string const & source = "");
     /// A string literal is a string, not the bool it would otherwise convert to.
@@ -358,6 +372,11 @@ public:
     void set_text(std::string const & key, std::string const & text, ToggleLayer layer, std::string const & source = "");
     /// Clear a layer's value; the next lower layer takes over.
     void unset(std::string const & key, ToggleLayer layer = ToggleLayer::Runtime);
+
+    /// Apply "key=value" arguments to the session layer, split at the first "=".
+    void apply_set_arguments(std::vector<std::string> const & arguments);
+    /// Apply a JSON object of values to the session layer.
+    void apply_session_json(std::string const & text, std::string const & source = "SOLVCON_SETTINGS");
 
     ToggleExplanation explain(std::string const & key) const;
     /// Every value that differs from its default, with the layer that set it.
@@ -371,12 +390,34 @@ public:
     [[nodiscard]] ToggleWatch on_change(std::string const & pattern, std::function<void(ToggleChange const &)> callback);
     void clear_observers();
 
+    /// Buffer the writes of this thread until the matching end_batch.
+    void begin_batch();
+    /**
+     * Apply the buffered writes in one step and fire each changed key once.
+     * Every write is checked first, so a batch applies all or nothing.
+     */
+    void end_batch();
+    /// Drop the writes buffered since the matching begin_batch.
+    void abort_batch();
+
+    /**
+     * Report the keys still pending. In strict mode a pending key is an error.
+     * After settling, a write to an undeclared key raises.
+     */
+    std::vector<std::string> settle(bool strict = false);
+    bool settled() const;
+    std::vector<std::string> pending_keys() const;
+
     std::vector<ToggleWarning> warnings() const;
     void clear_warnings();
 
     /// Declared keys that no consumer read; gui_only keys are left out.
     std::vector<std::string> unread_keys() const;
     void reset_read_marks();
+
+    /// Lifecycle problems as of the given YYYY-MM-DD date.
+    std::vector<std::string> check_lifecycle(std::string const & today) const;
+    static std::string today();
 
     /// The configuration directory: SOLVCON_CONFIG_HOME, else XDG_CONFIG_HOME/solvcon, else ~/.config/solvcon.
     static std::string config_home();
@@ -445,6 +486,13 @@ private:
         bool restart_pending = false;
     }; /* end struct Entry */
 
+    struct PendingValue
+    {
+        ToggleValue value;
+        bool from_text = false;
+        std::string source;
+    }; /* end struct PendingValue */
+
     struct Write
     {
         std::string key;
@@ -456,12 +504,21 @@ private:
         std::string source;
     }; /* end struct Write */
 
+    struct Retired
+    {
+        std::string new_key;
+        std::string until;
+    }; /* end struct Retired */
+
     ToggleValue get_locked(std::string const & key) const;
     int64_t choice_index_locked(std::string const & key) const;
     Entry const & entry_locked(std::string const & key) const;
 
     static void check_spec(ToggleSpec const & spec);
     void check_namespace_locked(std::string const & key) const;
+    std::string resolve_retired_locked(std::string const & key, bool strict);
+    ToggleSpec const * family_locked(std::string const & key) const;
+    bool declare_from_family_locked(std::string const & key);
     void declare_locked(ToggleSpec spec);
 
     // Convert and validate a value against a declaration, or return an error message.
@@ -470,22 +527,35 @@ private:
     // Apply one write under the lock. Returns the change to fire, if any. A
     // lenient write records a warning instead of raising.
     std::optional<ToggleChange> apply_locked(Write const & write, bool lenient);
+    // Run every check apply_locked runs, without changing anything.
+    std::optional<std::string> check_write_locked(Write const & write);
     static void recompute_locked(Entry & entry);
     static void store_register(Entry const & entry);
     void warn_locked(std::string const & key, std::string const & source, std::string const & message);
 
-    void submit(Write const & write, bool lenient);
+    void submit(Write write, bool lenient);
     void notify(std::vector<ToggleChange> const & changes) const;
 
     mutable std::mutex m_mutex;
     std::map<std::string, Entry> m_entries;
     std::deque<std::atomic<uint64_t>> m_registers;
+    std::map<std::string, std::array<std::optional<PendingValue>, TOGGLE_LAYER_COUNT>> m_pending;
+    std::map<std::string, ToggleSpec> m_families;
+    std::map<std::string, Retired> m_retired;
+    std::set<std::string> m_retired_warned;
     std::vector<ToggleWarning> m_warnings;
     // User-layer keys this process changed, for the merge on save.
     std::set<std::string> m_dirty_user;
+    bool m_settled = false;
     bool m_user_file_loaded = false;
     bool m_user_file_readonly = false;
     std::string m_user_file;
+
+    std::thread::id m_batch_thread;
+    size_t m_batch_depth = 0;
+    std::vector<Write> m_batch;
+    // The size of m_batch at each open begin_batch, so an abort drops only its own level.
+    std::vector<size_t> m_batch_marks;
 
     std::shared_ptr<detail::ToggleRegistryObservers> m_observers = std::make_shared<detail::ToggleRegistryObservers>();
 
@@ -531,6 +601,83 @@ ToggleHandle<T> ToggleRegistry::handle(std::string const & key) const
     entry.read = true;
     return ToggleHandle<T>(entry.reg);
 }
+
+/**
+ * Scope guard for a batch of writes.
+ *
+ * @ingroup group_core
+ */
+class ToggleBatch
+{
+
+public:
+
+    explicit ToggleBatch(ToggleRegistry & registry)
+        : m_registry(&registry)
+        , m_exceptions(std::uncaught_exceptions())
+    {
+        m_registry->begin_batch();
+    }
+    ToggleBatch(ToggleBatch const &) = delete;
+    ToggleBatch(ToggleBatch &&) = delete;
+    ToggleBatch & operator=(ToggleBatch const &) = delete;
+    ToggleBatch & operator=(ToggleBatch &&) = delete;
+    ~ToggleBatch() noexcept(false)
+    {
+        if (std::uncaught_exceptions() > m_exceptions)
+        {
+            m_registry->abort_batch();
+        }
+        else
+        {
+            m_registry->end_batch();
+        }
+    }
+
+private:
+
+    ToggleRegistry * m_registry;
+    int m_exceptions;
+
+}; /* end class ToggleBatch */
+
+/**
+ * Scoped test override: sets the test layer and clears it on exit.
+ *
+ * @ingroup group_core
+ */
+class ToggleOverride
+{
+
+public:
+
+    ToggleOverride(ToggleRegistry & registry, std::string key, ToggleValue const & value)
+        : m_registry(&registry)
+        , m_key(std::move(key))
+    {
+        m_registry->set(m_key, value, ToggleLayer::Test, "override");
+    }
+    ToggleOverride(ToggleOverride const &) = delete;
+    ToggleOverride(ToggleOverride &&) = delete;
+    ToggleOverride & operator=(ToggleOverride const &) = delete;
+    ToggleOverride & operator=(ToggleOverride &&) = delete;
+    ~ToggleOverride()
+    {
+        try
+        {
+            m_registry->unset(m_key, ToggleLayer::Test);
+        }
+        catch (...) // NOLINT(bugprone-empty-catch) The key was declared when the override began.
+        {
+        }
+    }
+
+private:
+
+    ToggleRegistry * m_registry;
+    std::string m_key;
+
+}; /* end class ToggleOverride */
 
 } /* end namespace solvcon */
 

@@ -11,7 +11,9 @@
 
 #include <solvcon/toggle/registry.hpp>
 
+#include <atomic>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace solvcon
@@ -166,16 +168,36 @@ TEST(ToggleRegistryTest, registers_keep_their_address)
     EXPECT_EQ(h.load(), 7);
 }
 
-TEST(ToggleRegistryTest, snapshot_reads_values)
+TEST(ToggleRegistryTest, batch_is_atomic_for_snapshots)
 {
     ToggleRegistry reg;
     reg.declare(make_bool("solver.check_cfl"));
     reg.declare(make_int("solver.sub_iterations", 0));
-    reg.set("solver.check_cfl", true);
-    reg.set("solver.sub_iterations", int64_t{3});
-    StepSettings const s = StepSettings::take(reg);
-    EXPECT_TRUE(s.check_cfl);
-    EXPECT_EQ(s.sub_iterations, 3);
+
+    // A writer flips both keys together; a reader must never see them apart.
+    std::atomic<bool> done{false};
+    std::atomic<int64_t> torn{0};
+    std::thread reader(
+        [&]()
+        {
+            while (!done.load())
+            {
+                StepSettings const s = StepSettings::take(reg);
+                if (s.check_cfl != (s.sub_iterations % 2 == 1))
+                {
+                    ++torn;
+                }
+            }
+        });
+    for (int64_t i = 1; i <= 2000; ++i)
+    {
+        ToggleBatch const batch(reg);
+        reg.set("solver.sub_iterations", i);
+        reg.set("solver.check_cfl", i % 2 == 1);
+    }
+    done = true;
+    reader.join();
+    EXPECT_EQ(torn.load(), 0);
 }
 
 TEST(ToggleRegistryTest, change_carries_old_new_and_layer)
@@ -216,6 +238,61 @@ TEST(ToggleRegistryTest, callback_may_write)
                                             { reg.set("a.dst", std::get<int64_t>(c.new_value) * 2); });
     reg.set("a.src", int64_t{21});
     EXPECT_EQ(reg.get_as<int64_t>("a.dst"), 42);
+}
+
+TEST(ToggleRegistryTest, override_is_scoped)
+{
+    ToggleRegistry reg;
+    reg.declare(make_bool("a.flag"));
+    {
+        ToggleOverride const o(reg, "a.flag", true);
+        EXPECT_TRUE(reg.get_as<bool>("a.flag"));
+    }
+    EXPECT_FALSE(reg.get_as<bool>("a.flag"));
+}
+
+TEST(ToggleRegistryTest, override_releases_a_latched_key)
+{
+    ToggleRegistry reg;
+    ToggleSpec spec = make_bool("a.latched");
+    spec.mode = ToggleMode::Latched;
+    reg.declare(spec);
+    {
+        ToggleOverride const o(reg, "a.latched", true);
+        EXPECT_TRUE(reg.get_as<bool>("a.latched"));
+    }
+    EXPECT_FALSE(reg.get_as<bool>("a.latched"));
+    EXPECT_EQ(reg.explain("a.latched").layer, ToggleLayer::Default);
+    // Once latched outside a test, a runtime write still cannot take effect.
+    EXPECT_THROW(reg.set("a.latched", true, ToggleLayer::Runtime, "t"), std::invalid_argument);
+}
+
+TEST(ToggleRegistryTest, aborted_inner_batch_keeps_the_outer)
+{
+    ToggleRegistry reg;
+    reg.declare(make_int("a.x", 0));
+    reg.declare(make_int("a.y", 0));
+    std::vector<std::string> fired;
+    ToggleWatch const watch = reg.on_change("a.", [&](ToggleChange const & c)
+                                            { fired.push_back(c.key); });
+    {
+        ToggleBatch const outer(reg);
+        reg.set("a.x", int64_t{1}, ToggleLayer::Runtime, "t");
+        try
+        {
+            ToggleBatch const inner(reg);
+            reg.set("a.y", int64_t{2}, ToggleLayer::Runtime, "t");
+            throw std::runtime_error("inner");
+        }
+        catch (std::runtime_error const &) // NOLINT(bugprone-empty-catch) The abort is what the test checks.
+        {
+        }
+        reg.set("a.x", int64_t{3}, ToggleLayer::Runtime, "t");
+        EXPECT_EQ(reg.get_as<int64_t>("a.x"), 0);
+    }
+    EXPECT_EQ(reg.get_as<int64_t>("a.x"), 3);
+    EXPECT_EQ(reg.get_as<int64_t>("a.y"), 0);
+    EXPECT_EQ(fired, std::vector<std::string>{"a.x"});
 }
 
 } /* end namespace detail */

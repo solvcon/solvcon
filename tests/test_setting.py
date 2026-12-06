@@ -157,6 +157,33 @@ class LayerTC(unittest.TestCase):
         reg.set("app.demo.flag", True, layer="session")
         self.assertTrue(reg["app.demo.flag"])
 
+    def test_session_sources(self):
+        reg = _reg(_mode(), Setting("a.n", Int(), 1, doc="d", owner="o"))
+        env = {"SOLVCON_SETTINGS": json.dumps({"a.n": 5,
+                                               "pilot.theme.mode": "dark"})}
+        rest = setting.apply_session(
+            ["prog", "--set", "pilot.theme.mode=light", "--set=a.n=7", "x"],
+            env, reg)
+        self.assertEqual(rest, ["prog", "x"])
+        self.assertEqual(reg["pilot.theme.mode"], "light")
+        self.assertEqual(reg["a.n"], 7)
+        self.assertEqual(reg.explain("a.n")["source"], "--set")
+
+    def test_bad_session_value_is_reported_not_raised(self):
+        reg = _reg(Setting("a.n", Int(), 1, doc="d", owner="o"))
+        reg.apply_set_arguments(["a.n=many"])
+        self.assertEqual(reg["a.n"], 1)
+        (warning,) = reg.warnings()
+        self.assertEqual(warning["key"], "a.n")
+        self.assertIn("not an integer", warning["message"])
+
+    def test_override(self):
+        reg = _reg(_flag())
+        with setting.override("app.demo.flag", True, reg):
+            self.assertTrue(reg["app.demo.flag"])
+            self.assertEqual(reg.explain("app.demo.flag")["layer"], "test")
+        self.assertFalse(reg["app.demo.flag"])
+
     def test_report(self):
         reg = _reg(_mode(), _flag())
         reg.set("pilot.theme.mode", "dark", layer="user", source="f.json")
@@ -188,6 +215,152 @@ class ModeTC(unittest.TestCase):
         ex = reg.explain("core.threads")
         self.assertEqual((ex['value'], ex['source']), (8, "settings.json"))
         self.assertTrue(ex["restart_pending"])
+
+    def test_override_releases_a_latched_key(self):
+        reg = _reg(Setting("core.threads", Int(min=1), 4, doc="Threads.",
+                           owner="core", mode="latched"))
+        with setting.override("core.threads", 2, reg):
+            self.assertEqual(reg["core.threads"], 2)
+        self.assertEqual(reg["core.threads"], 4)
+        self.assertEqual(reg.explain("core.threads")["layer"], "default")
+
+
+class PendingTC(unittest.TestCase):
+
+    def test_late_declaration_applies_pending(self):
+        reg = _reg()
+        reg.apply_set_arguments(["app.late.n=3"])
+        self.assertEqual(reg.pending_keys(), ["app.late.n"])
+        with self.assertRaisesRegex(IndexError, "pending value"):
+            reg["app.late.n"]
+        setting.declare([Setting("app.late.n", Int(), 1, doc="d",
+                                 owner="o")], reg)
+        self.assertEqual(reg["app.late.n"], 3)
+        self.assertEqual(reg.pending_keys(), [])
+
+    def test_settle_reports_typos_and_rejected_values(self):
+        reg = _reg(_mode())
+        reg.apply_set_arguments(["pilot.theme.mode=drak",
+                                 "pilot.theme.mod=dark"])
+        lines = setting.settle(reg)
+        self.assertEqual(len(lines), 2)
+        self.assertRegex(lines[0], r"^pilot\.theme\.mode \(--set\): ")
+        self.assertEqual(lines[1], "pilot.theme.mod: matches no declared "
+                                   "setting; the value is ignored")
+        # Each is told once.
+        self.assertEqual(reg.warnings(), [])
+        self.assertTrue(reg.settled)
+
+    def test_settle(self):
+        reg = _reg()
+        reg.apply_set_arguments(["app.typo=1"])
+        self.assertEqual(reg.settle(), ["app.typo"])
+        with self.assertRaisesRegex(ValueError, "not declared"):
+            reg["app.other"] = 1
+        reg2 = _reg()
+        reg2.apply_set_arguments(["app.typo=1"])
+        with self.assertRaisesRegex(RuntimeError, "app.typo"):
+            reg2.settle(strict=True)
+
+    def test_family(self):
+        reg = _reg()
+        reg.apply_set_arguments(["agent.backend.local.url=http://x"])
+        setting.declare_family(
+            "agent.backend.*",
+            Setting("", String(), "", doc="A backend knob.", owner="agent"),
+            reg)
+        self.assertEqual(reg["agent.backend.local.url"], "http://x")
+        reg["agent.backend.remote.model"] = "m1"
+        self.assertEqual(reg.spec("agent.backend.remote.model")["owner"],
+                         "agent")
+
+    def test_nested_family_takes_the_longest_prefix(self):
+        reg = _reg()
+        setting.declare_family(
+            "app.*", Setting("", Bool(), False, doc="d", owner="o"), reg)
+        setting.declare_family(
+            "app.solver.*", Setting("", Int(), 1, doc="d", owner="o"), reg)
+        reg["app.solver.steps"] = 5
+        self.assertEqual(reg["app.solver.steps"], 5)
+        reg["app.verbose"] = True
+        self.assertIs(reg["app.verbose"], True)
+
+    def test_retired_key(self):
+        reg = _reg(_mode())
+        reg.retire("pilot.theme", "pilot.theme.mode", "2999-01-01")
+        reg.set("pilot.theme", "dark", layer="user")
+        self.assertEqual(reg["pilot.theme.mode"], "dark")
+        self.assertIn("retired", reg.warnings()[0]["message"])
+        reg.retire("pilot.old", "pilot.theme.mode", "2000-01-01")
+        with self.assertRaisesRegex(ValueError, "removed on 2000-01-01"):
+            reg["pilot.old"] = "dark"
+
+
+class BatchTC(unittest.TestCase):
+
+    def test_batch_fires_each_key_once(self):
+        reg = _reg(_mode(), _flag())
+        seen = []
+        watch = reg.on_change("", seen.append)
+        with setting.batch(reg):
+            reg["pilot.theme.mode"] = "dark"
+            reg["pilot.theme.mode"] = "light"
+            reg["app.demo.flag"] = True
+            # Nothing is applied until the batch exits.
+            self.assertEqual(reg["pilot.theme.mode"], "system")
+            self.assertEqual(seen, [])
+        self.assertEqual(sorted(c["key"] for c in seen),
+                         ["app.demo.flag", "pilot.theme.mode"])
+        mode = [c for c in seen if c["key"] == "pilot.theme.mode"][0]
+        self.assertEqual((mode["old"], mode["new"]), ("system", "light"))
+        del watch
+
+    def test_failed_batch_applies_nothing(self):
+        reg = _reg(_mode())
+        with self.assertRaises(ValueError):
+            with setting.batch(reg):
+                reg["pilot.theme.mode"] = "dark"
+                reg["pilot.theme.mode"] = "blue"
+        self.assertEqual(reg["pilot.theme.mode"], "system")
+
+    def test_batch_checks_every_write_before_applying(self):
+        reg = _reg(_mode(), Setting("app.n", Int(), 1, doc="d", owner="o",
+                                    layers=("user", "runtime")))
+        seen = []
+        watch = reg.on_change("", seen.append)
+        with self.assertRaisesRegex(ValueError, "session layer may not"):
+            with setting.batch(reg):
+                reg["pilot.theme.mode"] = "dark"
+                reg.set("app.n", 2, layer="session")
+        self.assertEqual(reg["pilot.theme.mode"], "system")
+        self.assertEqual(seen, [])
+        del watch
+
+    def test_aborted_inner_batch_keeps_the_outer(self):
+        reg = _reg(_mode(), _flag())
+        with setting.batch(reg):
+            reg["pilot.theme.mode"] = "dark"
+            try:
+                with setting.batch(reg):
+                    reg["app.demo.flag"] = True
+                    raise KeyError("inner")
+            except KeyError:
+                pass
+            self.assertEqual(reg["pilot.theme.mode"], "system")
+        self.assertEqual(reg["pilot.theme.mode"], "dark")
+        self.assertFalse(reg["app.demo.flag"])
+
+    def test_prefix_subscription(self):
+        reg = _reg(_mode(), _flag("pilot.view.axis"), _flag())
+        seen = []
+        watch = reg.on_change("pilot.", lambda c: seen.append(c["key"]))
+        reg["pilot.theme.mode"] = "dark"
+        reg["pilot.view.axis"] = True
+        reg["app.demo.flag"] = True
+        self.assertEqual(seen, ["pilot.theme.mode", "pilot.view.axis"])
+        watch.unsubscribe()
+        reg["pilot.theme.mode"] = "light"
+        self.assertEqual(len(seen), 2)
 
 
 class FileTC(unittest.TestCase):
@@ -264,6 +437,14 @@ class FileTC(unittest.TestCase):
         reg.set("pilot.theme.mode", "light", layer="user")
         with self.assertRaisesRegex(RuntimeError, "newer format"):
             reg.save_user_file()
+
+    def test_pending_user_value_survives_save(self):
+        self._write({"format": 1, "settings": {"app.later.n": 2}})
+        reg = _reg(_flag())
+        reg.load_user_file(self.path)
+        reg.set("app.demo.flag", True, layer="user")
+        reg.save_user_file()
+        self.assertEqual(self._read()["settings"]["app.later.n"], 2)
 
     def test_parser_survives_mutations(self):
         text = json.dumps({"format": 1, "settings": {

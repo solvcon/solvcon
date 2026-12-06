@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -455,6 +456,11 @@ void ToggleRegistry::check_namespace_locked(std::string const & key) const
         throw std::invalid_argument(std::format(
             R"(ToggleRegistry::declare: key "{}" is the namespace of "{}")", key, it->first));
     }
+    if (m_families.contains(prefix))
+    {
+        throw std::invalid_argument(std::format(
+            "ToggleRegistry::declare: key \"{}\" is the namespace of a family", key));
+    }
 }
 
 void ToggleRegistry::declare(ToggleSpec spec)
@@ -475,7 +481,7 @@ void ToggleRegistry::declare_locked(ToggleSpec spec)
     if (existing != m_entries.end())
     {
         ToggleSpec const & old = existing->second.spec;
-        if (old.type != spec.type || old.default_value != spec.default_value || old.mode != spec.mode || old.choices != spec.choices || old.min_value != spec.min_value || old.max_value != spec.max_value || old.layers != spec.layers || old.category != spec.category || old.gui_only != spec.gui_only)
+        if (old.type != spec.type || old.default_value != spec.default_value || old.mode != spec.mode || old.choices != spec.choices || old.min_value != spec.min_value || old.max_value != spec.max_value || old.layers != spec.layers || old.category != spec.category || old.expires != spec.expires || old.gui_only != spec.gui_only)
         {
             throw std::invalid_argument(std::format(
                 "ToggleRegistry::declare: key \"{}\" is already declared differently", spec.key));
@@ -494,8 +500,124 @@ void ToggleRegistry::declare_locked(ToggleSpec spec)
         entry.reg = &m_registers.emplace_back(0);
     }
 
+    auto const pending = m_pending.find(key);
+    if (pending != m_pending.end())
+    {
+        for (size_t layer = 1; layer < TOGGLE_LAYER_COUNT; ++layer)
+        {
+            std::optional<PendingValue> const & pv = pending->second[layer];
+            if (!pv)
+            {
+                continue;
+            }
+            ToggleValue value = pv->value;
+            if ((entry.spec.layers & (1U << layer)) == 0)
+            {
+                warn_locked(key, pv->source, std::format("the {} layer may not set this key", toggle_layer_name(static_cast<ToggleLayer>(layer))));
+            }
+            else if (std::optional<std::string> const err = coerce(entry.spec, value, pv->from_text))
+            {
+                warn_locked(key, pv->source, *err);
+            }
+            else
+            {
+                entry.slots[layer] = std::move(value);
+                entry.sources[layer] = pv->source;
+            }
+        }
+        m_pending.erase(pending);
+    }
     recompute_locked(entry);
     store_register(entry);
+}
+
+void ToggleRegistry::declare_family(std::string const & pattern, ToggleSpec spec)
+{
+    if (!pattern.ends_with(".*") || !valid_key(pattern.substr(0, pattern.size() - 2)))
+    {
+        throw std::invalid_argument(std::format("ToggleRegistry::declare_family: invalid pattern \"{}\"", pattern));
+    }
+    std::string const prefix = pattern.substr(0, pattern.size() - 1);
+    spec.key = prefix + "x";
+    check_spec(spec);
+
+    std::scoped_lock const guard(m_mutex);
+    if (m_entries.contains(prefix.substr(0, prefix.size() - 1)))
+    {
+        throw std::invalid_argument(std::format("ToggleRegistry::declare_family: \"{}\" is a leaf", prefix));
+    }
+    m_families[prefix] = std::move(spec);
+    std::vector<std::string> members;
+    for (auto const & [key, values] : m_pending)
+    {
+        if (key.starts_with(prefix))
+        {
+            members.push_back(key);
+        }
+    }
+    for (std::string const & key : members)
+    {
+        declare_from_family_locked(key);
+    }
+}
+
+ToggleSpec const * ToggleRegistry::family_locked(std::string const & key) const
+{
+    // The most specific family wins, so a nested family can narrow its parent.
+    ToggleSpec const * found = nullptr;
+    size_t length = 0;
+    for (auto const & [prefix, tmpl] : m_families)
+    {
+        if (prefix.size() > length && key.starts_with(prefix) && key.size() > prefix.size() && valid_key(key))
+        {
+            found = &tmpl;
+            length = prefix.size();
+        }
+    }
+    return found;
+}
+
+bool ToggleRegistry::declare_from_family_locked(std::string const & key)
+{
+    ToggleSpec const * tmpl = family_locked(key);
+    if (tmpl == nullptr)
+    {
+        return false;
+    }
+    ToggleSpec spec = *tmpl;
+    spec.key = key;
+    declare_locked(std::move(spec));
+    return true;
+}
+
+void ToggleRegistry::retire(std::string const & old_key, std::string const & new_key, std::string const & until)
+{
+    std::scoped_lock const guard(m_mutex);
+    m_retired[old_key] = Retired{.new_key = new_key, .until = until};
+}
+
+std::string ToggleRegistry::resolve_retired_locked(std::string const & key, bool strict)
+{
+    auto const it = m_retired.find(key);
+    if (it == m_retired.end())
+    {
+        return key;
+    }
+    if (it->second.until < today())
+    {
+        std::string const message = std::format("the retired key was removed on {}; use \"{}\"", it->second.until, it->second.new_key);
+        if (strict)
+        {
+            throw std::invalid_argument(std::format("key \"{}\": {}", key, message));
+        }
+        warn_locked(key, "", message);
+        return {};
+    }
+    if (m_retired_warned.insert(key).second)
+    {
+        warn_locked(key, "", std::format("the key is retired; use \"{}\" (accepted until {})", it->second.new_key, it->second.until));
+    }
+    return it->second.new_key;
 }
 
 bool ToggleRegistry::declared(std::string const & key) const
@@ -527,6 +649,10 @@ ToggleRegistry::Entry const & ToggleRegistry::entry_locked(std::string const & k
     auto const it = m_entries.find(key);
     if (it == m_entries.end())
     {
+        if (m_pending.contains(key))
+        {
+            throw std::out_of_range(std::format("ToggleRegistry: key \"{}\" has a pending value but is not declared", key));
+        }
         throw std::out_of_range(std::format("ToggleRegistry: key \"{}\" is not declared", key));
     }
     return it->second;
@@ -633,22 +759,41 @@ std::optional<ToggleChange> ToggleRegistry::apply_locked(Write const & write, bo
     {
         return fail("the default layer is set only by the declaration");
     }
-    std::string const & key = write.key;
+    std::string const key = resolve_retired_locked(write.key, !lenient);
+    if (key.empty())
+    {
+        return std::nullopt;
+    }
     auto const layer = static_cast<size_t>(write.layer);
 
-    auto const it = m_entries.find(key);
+    auto it = m_entries.find(key);
+    if (it == m_entries.end() && declare_from_family_locked(key))
+    {
+        it = m_entries.find(key);
+    }
     if (it == m_entries.end())
     {
         if (!valid_key(key))
         {
             return fail("does not match the key grammar");
         }
-        // A file may hold keys of other versions; saving keeps them.
-        if (write.from_file)
+        if (m_settled && !write.from_file)
         {
-            return std::nullopt;
+            return fail("is not declared");
         }
-        return fail("is not declared");
+        if (write.value)
+        {
+            m_pending[key][layer] = PendingValue{.value = *write.value, .from_text = write.from_text, .source = write.source};
+        }
+        else if (m_pending.contains(key))
+        {
+            m_pending[key][layer].reset();
+        }
+        if (write.layer == ToggleLayer::User && !write.from_file)
+        {
+            m_dirty_user.insert(key);
+        }
+        return std::nullopt;
     }
 
     Entry & entry = it->second;
@@ -711,11 +856,70 @@ std::optional<ToggleChange> ToggleRegistry::apply_locked(Write const & write, bo
     };
 }
 
-void ToggleRegistry::submit(Write const & write, bool lenient)
+std::optional<std::string> ToggleRegistry::check_write_locked(Write const & write)
+{
+    if (write.layer == ToggleLayer::Default)
+    {
+        return "the default layer is set only by the declaration";
+    }
+    std::string const key = resolve_retired_locked(write.key, true);
+    ToggleSpec const * spec = nullptr;
+    Entry const * entry = nullptr;
+    if (auto const it = m_entries.find(key); it != m_entries.end())
+    {
+        entry = &it->second;
+        spec = &entry->spec;
+    }
+    else
+    {
+        spec = family_locked(key);
+    }
+    if (spec == nullptr)
+    {
+        if (!valid_key(key))
+        {
+            return "does not match the key grammar";
+        }
+        if (m_settled && !write.from_file)
+        {
+            return "is not declared";
+        }
+        return std::nullopt;
+    }
+    if ((spec->layers & toggle_layer_bit(write.layer)) == 0)
+    {
+        return std::format("the {} layer may not set this key", toggle_layer_name(write.layer));
+    }
+    if (write.value)
+    {
+        ToggleValue value = *write.value;
+        if (std::optional<std::string> err = coerce(*spec, value, write.from_text))
+        {
+            return err;
+        }
+    }
+    if (entry != nullptr && entry->latched && write.layer != ToggleLayer::User && write.layer != ToggleLayer::Test)
+    {
+        return "the key is latched; the change could never take effect";
+    }
+    return std::nullopt;
+}
+
+void ToggleRegistry::submit(Write write, bool lenient)
 {
     std::vector<ToggleChange> changes;
     {
         std::scoped_lock const guard(m_mutex);
+        if (m_batch_depth > 0 && m_batch_thread == std::this_thread::get_id())
+        {
+            // Check now so the error surfaces at the write, not at the end of the batch.
+            if (std::optional<std::string> const err = check_write_locked(write))
+            {
+                throw std::invalid_argument(std::format("ToggleRegistry: key \"{}\": {}", write.key, *err));
+            }
+            m_batch.push_back(std::move(write));
+            return;
+        }
         if (std::optional<ToggleChange> change = apply_locked(write, lenient))
         {
             changes.push_back(std::move(*change));
@@ -737,6 +941,51 @@ void ToggleRegistry::set_text(std::string const & key, std::string const & text,
 void ToggleRegistry::unset(std::string const & key, ToggleLayer layer)
 {
     submit(Write{.key = key, .value = std::nullopt, .layer = layer, .source = ""}, false);
+}
+
+void ToggleRegistry::apply_set_arguments(std::vector<std::string> const & arguments)
+{
+    for (std::string const & argument : arguments)
+    {
+        size_t const eq = argument.find('=');
+        if (eq == std::string::npos)
+        {
+            throw std::invalid_argument(std::format("--set expects key=value, got \"{}\"", argument));
+        }
+        submit(Write{.key = argument.substr(0, eq), .value = ToggleValue(argument.substr(eq + 1)), .from_text = true, .layer = ToggleLayer::Session, .source = "--set"}, true);
+    }
+}
+
+void ToggleRegistry::apply_session_json(std::string const & text, std::string const & source)
+{
+    JsonValue doc;
+    try
+    {
+        doc = JsonValue::parse(text);
+    }
+    catch (JsonError const & e)
+    {
+        std::scoped_lock const guard(m_mutex);
+        warn_locked("", source, e.what());
+        return;
+    }
+    if (!doc.is_object())
+    {
+        std::scoped_lock const guard(m_mutex);
+        warn_locked("", source, "expected a JSON object");
+        return;
+    }
+    for (auto const & [key, json] : doc.as_object())
+    {
+        std::optional<ToggleValue> const value = json_to_value(json);
+        if (!value)
+        {
+            std::scoped_lock const guard(m_mutex);
+            warn_locked(key, source, "expected a scalar value");
+            continue;
+        }
+        submit(Write{.key = key, .value = value, .layer = ToggleLayer::Session, .source = source}, true);
+    }
 }
 
 ToggleExplanation ToggleRegistry::explain(std::string const & key) const
@@ -768,6 +1017,16 @@ std::string ToggleRegistry::report() const
         }
         std::string const & source = entry.effective_source;
         out += std::format("{} = {}  [{}{}{}]\n", key, toggle_value_text(entry.effective), toggle_layer_name(entry.effective_layer), source.empty() ? "" : ": ", source);
+    }
+    for (auto const & [key, values] : m_pending)
+    {
+        for (size_t layer = 1; layer < TOGGLE_LAYER_COUNT; ++layer)
+        {
+            if (std::optional<PendingValue> const & pv = values[layer]; pv)
+            {
+                out += std::format("{} = {}  [{}: {}; not declared]\n", key, toggle_value_text(pv->value), toggle_layer_name(static_cast<ToggleLayer>(layer)), pv->source);
+            }
+        }
     }
     return out;
 }
@@ -825,6 +1084,121 @@ void ToggleRegistry::notify(std::vector<ToggleChange> const & changes) const
     }
 }
 
+void ToggleRegistry::begin_batch()
+{
+    std::scoped_lock const guard(m_mutex);
+    if (m_batch_depth > 0 && m_batch_thread != std::this_thread::get_id())
+    {
+        throw std::runtime_error("ToggleRegistry: another thread holds an open batch");
+    }
+    m_batch_thread = std::this_thread::get_id();
+    m_batch_marks.push_back(m_batch.size());
+    ++m_batch_depth;
+}
+
+void ToggleRegistry::end_batch()
+{
+    std::vector<ToggleChange> changes;
+    {
+        std::scoped_lock const guard(m_mutex);
+        if (m_batch_depth == 0)
+        {
+            return;
+        }
+        --m_batch_depth;
+        m_batch_marks.pop_back();
+        if (m_batch_depth > 0)
+        {
+            return;
+        }
+        std::vector<Write> writes;
+        writes.swap(m_batch);
+        // A read inside the batch may have latched a key since its write was
+        // checked, so check them all again before any applies.
+        for (Write const & write : writes)
+        {
+            if (std::optional<std::string> const err = check_write_locked(write))
+            {
+                throw std::invalid_argument(std::format("ToggleRegistry: key \"{}\": {}; the batch was not applied", write.key, *err));
+            }
+        }
+        std::map<std::string, ToggleChange> merged;
+        for (Write const & write : writes)
+        {
+            if (std::optional<ToggleChange> change = apply_locked(write, false))
+            {
+                auto const [it, inserted] = merged.try_emplace(change->key, *change);
+                if (!inserted)
+                {
+                    it->second.new_value = change->new_value;
+                    it->second.layer = change->layer;
+                    it->second.source = change->source;
+                }
+            }
+        }
+        for (auto & [key, change] : merged)
+        {
+            if (change.old_value != change.new_value)
+            {
+                changes.push_back(std::move(change));
+            }
+        }
+    }
+    notify(changes);
+}
+
+void ToggleRegistry::abort_batch()
+{
+    std::scoped_lock const guard(m_mutex);
+    if (m_batch_depth == 0)
+    {
+        return;
+    }
+    m_batch.resize(m_batch_marks.back());
+    m_batch_marks.pop_back();
+    --m_batch_depth;
+}
+
+std::vector<std::string> ToggleRegistry::pending_keys() const
+{
+    std::scoped_lock const guard(m_mutex);
+    std::vector<std::string> out;
+    for (auto const & [key, values] : m_pending)
+    {
+        if (std::ranges::any_of(values, [](auto const & v)
+                                { return v.has_value(); }))
+        {
+            out.push_back(key);
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> ToggleRegistry::settle(bool strict)
+{
+    std::vector<std::string> const pending = pending_keys();
+    {
+        std::scoped_lock const guard(m_mutex);
+        m_settled = true;
+    }
+    if (strict && !pending.empty())
+    {
+        std::string names;
+        for (std::string const & key : pending)
+        {
+            names += (names.empty() ? "" : ", ") + key;
+        }
+        throw std::runtime_error("ToggleRegistry::settle: values for undeclared keys: " + names);
+    }
+    return pending;
+}
+
+bool ToggleRegistry::settled() const
+{
+    std::scoped_lock const guard(m_mutex);
+    return m_settled;
+}
+
 std::vector<ToggleWarning> ToggleRegistry::warnings() const
 {
     std::scoped_lock const guard(m_mutex);
@@ -858,6 +1232,39 @@ void ToggleRegistry::reset_read_marks()
     {
         entry.read = false;
     }
+}
+
+std::vector<std::string> ToggleRegistry::check_lifecycle(std::string const & today) const
+{
+    std::scoped_lock const guard(m_mutex);
+    std::vector<std::string> out;
+    for (auto const & [key, entry] : m_entries)
+    {
+        ToggleCategory const category = entry.spec.category;
+        bool const needs_expiry = category == ToggleCategory::Release || category == ToggleCategory::Experiment;
+        if (needs_expiry && entry.spec.expires.empty())
+        {
+            out.push_back(std::format("{}: a {} key needs an expiry date", key, toggle_category_name(category)));
+        }
+        else if (!entry.spec.expires.empty() && entry.spec.expires < today)
+        {
+            out.push_back(std::format("{}: expired on {}", key, entry.spec.expires));
+        }
+    }
+    for (auto const & [key, retired] : m_retired)
+    {
+        if (retired.until < today)
+        {
+            out.push_back(std::format("{}: retired key past its removal date {}", key, retired.until));
+        }
+    }
+    return out;
+}
+
+std::string ToggleRegistry::today()
+{
+    auto const now = std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now());
+    return std::format("{:%Y-%m-%d}", std::chrono::year_month_day{now});
 }
 
 std::string ToggleRegistry::config_home()
@@ -984,7 +1391,22 @@ void ToggleRegistry::save_user_file(std::string const & path)
         for (std::string const & key : m_dirty_user)
         {
             auto const user = static_cast<size_t>(ToggleLayer::User);
-            changes[key] = m_entries.at(key).slots[user];
+            auto const it = m_entries.find(key);
+            if (it != m_entries.end())
+            {
+                changes[key] = it->second.slots[user];
+                continue;
+            }
+            auto const pending = m_pending.find(key);
+            std::optional<ToggleValue> value;
+            if (pending != m_pending.end())
+            {
+                if (std::optional<PendingValue> const & pv = pending->second[user]; pv)
+                {
+                    value = pv->value;
+                }
+            }
+            changes[key] = std::move(value);
         }
     }
 
