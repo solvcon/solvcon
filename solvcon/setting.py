@@ -18,6 +18,7 @@ session, runtime, test), and :func:`explain` tells which layer set a value::
 """
 
 
+import contextlib
 import json
 import os
 
@@ -35,6 +36,8 @@ __all__ = [
     'declare',
     'declare_family',
     'ns',
+    'batch',
+    'override',
     'consume_set_arguments',
     'apply_session',
     'settle',
@@ -185,6 +188,31 @@ class _Namespace(object):
 def ns(prefix, reg=None):
     """Return an attribute view of the keys under ``prefix``."""
     return _Namespace(registry() if reg is None else reg, prefix)
+
+
+@contextlib.contextmanager
+def batch(reg=None):
+    """Apply the writes of the block in one step when it exits, firing each
+    changed key once. An exception drops the buffered writes."""
+    reg = registry() if reg is None else reg
+    reg.begin_batch()
+    try:
+        yield reg
+    except BaseException:
+        reg.abort_batch()
+        raise
+    reg.end_batch()
+
+
+@contextlib.contextmanager
+def override(key, value, reg=None):
+    """Set ``key`` in the test layer for the length of the block."""
+    reg = registry() if reg is None else reg
+    reg.set(key, value, layer='test', source='override')
+    try:
+        yield reg
+    finally:
+        reg.unset(key, layer='test')
 
 
 def consume_set_arguments(argv):

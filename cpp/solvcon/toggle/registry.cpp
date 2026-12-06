@@ -856,11 +856,70 @@ std::optional<ToggleChange> ToggleRegistry::apply_locked(Write const & write, bo
     };
 }
 
-void ToggleRegistry::submit(Write const & write, bool lenient)
+std::optional<std::string> ToggleRegistry::check_write_locked(Write const & write)
+{
+    if (write.layer == ToggleLayer::Default)
+    {
+        return "the default layer is set only by the declaration";
+    }
+    std::string const key = resolve_retired_locked(write.key, true);
+    ToggleSpec const * spec = nullptr;
+    Entry const * entry = nullptr;
+    if (auto const it = m_entries.find(key); it != m_entries.end())
+    {
+        entry = &it->second;
+        spec = &entry->spec;
+    }
+    else
+    {
+        spec = family_locked(key);
+    }
+    if (spec == nullptr)
+    {
+        if (!valid_key(key))
+        {
+            return "does not match the key grammar";
+        }
+        if (m_settled && !write.from_file)
+        {
+            return "is not declared";
+        }
+        return std::nullopt;
+    }
+    if ((spec->layers & toggle_layer_bit(write.layer)) == 0)
+    {
+        return std::format("the {} layer may not set this key", toggle_layer_name(write.layer));
+    }
+    if (write.value)
+    {
+        ToggleValue value = *write.value;
+        if (std::optional<std::string> err = coerce(*spec, value, write.from_text))
+        {
+            return err;
+        }
+    }
+    if (entry != nullptr && entry->latched && write.layer != ToggleLayer::User && write.layer != ToggleLayer::Test)
+    {
+        return "the key is latched; the change could never take effect";
+    }
+    return std::nullopt;
+}
+
+void ToggleRegistry::submit(Write write, bool lenient)
 {
     std::vector<ToggleChange> changes;
     {
         std::scoped_lock const guard(m_mutex);
+        if (m_batch_depth > 0 && m_batch_thread == std::this_thread::get_id())
+        {
+            // Check now so the error surfaces at the write, not at the end of the batch.
+            if (std::optional<std::string> const err = check_write_locked(write))
+            {
+                throw std::invalid_argument(std::format("ToggleRegistry: key \"{}\": {}", write.key, *err));
+            }
+            m_batch.push_back(std::move(write));
+            return;
+        }
         if (std::optional<ToggleChange> change = apply_locked(write, lenient))
         {
             changes.push_back(std::move(*change));
@@ -1023,6 +1082,81 @@ void ToggleRegistry::notify(std::vector<ToggleChange> const & changes) const
             }
         }
     }
+}
+
+void ToggleRegistry::begin_batch()
+{
+    std::scoped_lock const guard(m_mutex);
+    if (m_batch_depth > 0 && m_batch_thread != std::this_thread::get_id())
+    {
+        throw std::runtime_error("ToggleRegistry: another thread holds an open batch");
+    }
+    m_batch_thread = std::this_thread::get_id();
+    m_batch_marks.push_back(m_batch.size());
+    ++m_batch_depth;
+}
+
+void ToggleRegistry::end_batch()
+{
+    std::vector<ToggleChange> changes;
+    {
+        std::scoped_lock const guard(m_mutex);
+        if (m_batch_depth == 0)
+        {
+            return;
+        }
+        --m_batch_depth;
+        m_batch_marks.pop_back();
+        if (m_batch_depth > 0)
+        {
+            return;
+        }
+        std::vector<Write> writes;
+        writes.swap(m_batch);
+        // A read inside the batch may have latched a key since its write was
+        // checked, so check them all again before any applies.
+        for (Write const & write : writes)
+        {
+            if (std::optional<std::string> const err = check_write_locked(write))
+            {
+                throw std::invalid_argument(std::format("ToggleRegistry: key \"{}\": {}; the batch was not applied", write.key, *err));
+            }
+        }
+        std::map<std::string, ToggleChange> merged;
+        for (Write const & write : writes)
+        {
+            if (std::optional<ToggleChange> change = apply_locked(write, false))
+            {
+                auto const [it, inserted] = merged.try_emplace(change->key, *change);
+                if (!inserted)
+                {
+                    it->second.new_value = change->new_value;
+                    it->second.layer = change->layer;
+                    it->second.source = change->source;
+                }
+            }
+        }
+        for (auto & [key, change] : merged)
+        {
+            if (change.old_value != change.new_value)
+            {
+                changes.push_back(std::move(change));
+            }
+        }
+    }
+    notify(changes);
+}
+
+void ToggleRegistry::abort_batch()
+{
+    std::scoped_lock const guard(m_mutex);
+    if (m_batch_depth == 0)
+    {
+        return;
+    }
+    m_batch.resize(m_batch_marks.back());
+    m_batch_marks.pop_back();
+    --m_batch_depth;
 }
 
 std::vector<std::string> ToggleRegistry::pending_keys() const

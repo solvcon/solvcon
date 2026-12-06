@@ -177,6 +177,13 @@ class LayerTC(unittest.TestCase):
         self.assertEqual(warning["key"], "a.n")
         self.assertIn("not an integer", warning["message"])
 
+    def test_override(self):
+        reg = _reg(_flag())
+        with setting.override("app.demo.flag", True, reg):
+            self.assertTrue(reg["app.demo.flag"])
+            self.assertEqual(reg.explain("app.demo.flag")["layer"], "test")
+        self.assertFalse(reg["app.demo.flag"])
+
     def test_report(self):
         reg = _reg(_mode(), _flag())
         reg.set("pilot.theme.mode", "dark", layer="user", source="f.json")
@@ -208,6 +215,14 @@ class ModeTC(unittest.TestCase):
         ex = reg.explain("core.threads")
         self.assertEqual((ex['value'], ex['source']), (8, "settings.json"))
         self.assertTrue(ex["restart_pending"])
+
+    def test_override_releases_a_latched_key(self):
+        reg = _reg(Setting("core.threads", Int(min=1), 4, doc="Threads.",
+                           owner="core", mode="latched"))
+        with setting.override("core.threads", 2, reg):
+            self.assertEqual(reg["core.threads"], 2)
+        self.assertEqual(reg["core.threads"], 4)
+        self.assertEqual(reg.explain("core.threads")["layer"], "default")
 
 
 class PendingTC(unittest.TestCase):
@@ -279,6 +294,73 @@ class PendingTC(unittest.TestCase):
         reg.retire("pilot.old", "pilot.theme.mode", "2000-01-01")
         with self.assertRaisesRegex(ValueError, "removed on 2000-01-01"):
             reg["pilot.old"] = "dark"
+
+
+class BatchTC(unittest.TestCase):
+
+    def test_batch_fires_each_key_once(self):
+        reg = _reg(_mode(), _flag())
+        seen = []
+        watch = reg.on_change("", seen.append)
+        with setting.batch(reg):
+            reg["pilot.theme.mode"] = "dark"
+            reg["pilot.theme.mode"] = "light"
+            reg["app.demo.flag"] = True
+            # Nothing is applied until the batch exits.
+            self.assertEqual(reg["pilot.theme.mode"], "system")
+            self.assertEqual(seen, [])
+        self.assertEqual(sorted(c["key"] for c in seen),
+                         ["app.demo.flag", "pilot.theme.mode"])
+        mode = [c for c in seen if c["key"] == "pilot.theme.mode"][0]
+        self.assertEqual((mode["old"], mode["new"]), ("system", "light"))
+        del watch
+
+    def test_failed_batch_applies_nothing(self):
+        reg = _reg(_mode())
+        with self.assertRaises(ValueError):
+            with setting.batch(reg):
+                reg["pilot.theme.mode"] = "dark"
+                reg["pilot.theme.mode"] = "blue"
+        self.assertEqual(reg["pilot.theme.mode"], "system")
+
+    def test_batch_checks_every_write_before_applying(self):
+        reg = _reg(_mode(), Setting("app.n", Int(), 1, doc="d", owner="o",
+                                    layers=("user", "runtime")))
+        seen = []
+        watch = reg.on_change("", seen.append)
+        with self.assertRaisesRegex(ValueError, "session layer may not"):
+            with setting.batch(reg):
+                reg["pilot.theme.mode"] = "dark"
+                reg.set("app.n", 2, layer="session")
+        self.assertEqual(reg["pilot.theme.mode"], "system")
+        self.assertEqual(seen, [])
+        del watch
+
+    def test_aborted_inner_batch_keeps_the_outer(self):
+        reg = _reg(_mode(), _flag())
+        with setting.batch(reg):
+            reg["pilot.theme.mode"] = "dark"
+            try:
+                with setting.batch(reg):
+                    reg["app.demo.flag"] = True
+                    raise KeyError("inner")
+            except KeyError:
+                pass
+            self.assertEqual(reg["pilot.theme.mode"], "system")
+        self.assertEqual(reg["pilot.theme.mode"], "dark")
+        self.assertFalse(reg["app.demo.flag"])
+
+    def test_prefix_subscription(self):
+        reg = _reg(_mode(), _flag("pilot.view.axis"), _flag())
+        seen = []
+        watch = reg.on_change("pilot.", lambda c: seen.append(c["key"]))
+        reg["pilot.theme.mode"] = "dark"
+        reg["pilot.view.axis"] = True
+        reg["app.demo.flag"] = True
+        self.assertEqual(seen, ["pilot.theme.mode", "pilot.view.axis"])
+        watch.unsubscribe()
+        reg["pilot.theme.mode"] = "light"
+        self.assertEqual(len(seen), 2)
 
 
 class FileTC(unittest.TestCase):

@@ -34,6 +34,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -389,6 +390,16 @@ public:
     [[nodiscard]] ToggleWatch on_change(std::string const & pattern, std::function<void(ToggleChange const &)> callback);
     void clear_observers();
 
+    /// Buffer the writes of this thread until the matching end_batch.
+    void begin_batch();
+    /**
+     * Apply the buffered writes in one step and fire each changed key once.
+     * Every write is checked first, so a batch applies all or nothing.
+     */
+    void end_batch();
+    /// Drop the writes buffered since the matching begin_batch.
+    void abort_batch();
+
     /**
      * Report the keys still pending. In strict mode a pending key is an error.
      * After settling, a write to an undeclared key raises.
@@ -516,11 +527,13 @@ private:
     // Apply one write under the lock. Returns the change to fire, if any. A
     // lenient write records a warning instead of raising.
     std::optional<ToggleChange> apply_locked(Write const & write, bool lenient);
+    // Run every check apply_locked runs, without changing anything.
+    std::optional<std::string> check_write_locked(Write const & write);
     static void recompute_locked(Entry & entry);
     static void store_register(Entry const & entry);
     void warn_locked(std::string const & key, std::string const & source, std::string const & message);
 
-    void submit(Write const & write, bool lenient);
+    void submit(Write write, bool lenient);
     void notify(std::vector<ToggleChange> const & changes) const;
 
     mutable std::mutex m_mutex;
@@ -537,6 +550,12 @@ private:
     bool m_user_file_loaded = false;
     bool m_user_file_readonly = false;
     std::string m_user_file;
+
+    std::thread::id m_batch_thread;
+    size_t m_batch_depth = 0;
+    std::vector<Write> m_batch;
+    // The size of m_batch at each open begin_batch, so an abort drops only its own level.
+    std::vector<size_t> m_batch_marks;
 
     std::shared_ptr<detail::ToggleRegistryObservers> m_observers = std::make_shared<detail::ToggleRegistryObservers>();
 
@@ -582,6 +601,83 @@ ToggleHandle<T> ToggleRegistry::handle(std::string const & key) const
     entry.read = true;
     return ToggleHandle<T>(entry.reg);
 }
+
+/**
+ * Scope guard for a batch of writes.
+ *
+ * @ingroup group_core
+ */
+class ToggleBatch
+{
+
+public:
+
+    explicit ToggleBatch(ToggleRegistry & registry)
+        : m_registry(&registry)
+        , m_exceptions(std::uncaught_exceptions())
+    {
+        m_registry->begin_batch();
+    }
+    ToggleBatch(ToggleBatch const &) = delete;
+    ToggleBatch(ToggleBatch &&) = delete;
+    ToggleBatch & operator=(ToggleBatch const &) = delete;
+    ToggleBatch & operator=(ToggleBatch &&) = delete;
+    ~ToggleBatch() noexcept(false)
+    {
+        if (std::uncaught_exceptions() > m_exceptions)
+        {
+            m_registry->abort_batch();
+        }
+        else
+        {
+            m_registry->end_batch();
+        }
+    }
+
+private:
+
+    ToggleRegistry * m_registry;
+    int m_exceptions;
+
+}; /* end class ToggleBatch */
+
+/**
+ * Scoped test override: sets the test layer and clears it on exit.
+ *
+ * @ingroup group_core
+ */
+class ToggleOverride
+{
+
+public:
+
+    ToggleOverride(ToggleRegistry & registry, std::string key, ToggleValue const & value)
+        : m_registry(&registry)
+        , m_key(std::move(key))
+    {
+        m_registry->set(m_key, value, ToggleLayer::Test, "override");
+    }
+    ToggleOverride(ToggleOverride const &) = delete;
+    ToggleOverride(ToggleOverride &&) = delete;
+    ToggleOverride & operator=(ToggleOverride const &) = delete;
+    ToggleOverride & operator=(ToggleOverride &&) = delete;
+    ~ToggleOverride()
+    {
+        try
+        {
+            m_registry->unset(m_key, ToggleLayer::Test);
+        }
+        catch (...) // NOLINT(bugprone-empty-catch) The key was declared when the override began.
+        {
+        }
+    }
+
+private:
+
+    ToggleRegistry * m_registry;
+    std::string m_key;
+
+}; /* end class ToggleOverride */
 
 } /* end namespace solvcon */
 

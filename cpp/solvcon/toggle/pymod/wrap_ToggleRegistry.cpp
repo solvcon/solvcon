@@ -320,6 +320,9 @@ WrapToggleRegistry::WrapToggleRegistry(pybind11::module & mod, char const * pyna
             py::arg("layer") = "runtime")
         .def("apply_set_arguments", &wrapped_type::apply_set_arguments, py::arg("arguments"), py::call_guard<py::gil_scoped_release>())
         .def("apply_session_json", &wrapped_type::apply_session_json, py::arg("text"), py::arg("source") = "SOLVCON_SETTINGS", py::call_guard<py::gil_scoped_release>())
+        .def("begin_batch", &wrapped_type::begin_batch)
+        .def("end_batch", &wrapped_type::end_batch, py::call_guard<py::gil_scoped_release>())
+        .def("abort_batch", &wrapped_type::abort_batch)
         //
         ;
 
