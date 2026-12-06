@@ -76,6 +76,28 @@ TEST(JsonValue, object_and_array)
     EXPECT_TRUE(obj.at("a").as_object().at("c").as_bool());
 }
 
+TEST(JsonValue, dump_is_stable)
+{
+    // Sorted keys keep the written file the same across saves.
+    JsonValue::object_type obj;
+    obj.emplace("zeta", JsonValue(int64_t(1)));
+    obj.emplace("alpha", JsonValue(std::string("q\"\n")));
+    std::string const text = JsonValue(obj).dump();
+    EXPECT_LT(text.find("alpha"), text.find("zeta"));
+    // MSVC misreads a raw string literal inside a macro argument.
+    std::string const escaped = R"("q\"\n")";
+    EXPECT_NE(text.find(escaped), std::string::npos);
+    EXPECT_EQ(JsonValue::parse(text).dump(), text);
+}
+
+TEST(JsonValue, round_trip)
+{
+    std::string const text = R"({"a": [true, null, -1, 0.5, "\u0001"], "b": {}, "c": []})";
+    std::string const once = JsonValue::parse(text).dump();
+    EXPECT_EQ(JsonValue::parse(once).dump(), once);
+    EXPECT_EQ(JsonValue::parse(once).as_object().at("a").as_array()[4].as_string(), "\x01");
+}
+
 TEST(JsonValue, error_position)
 {
     JsonError const e = parse_error("{\n  \"a\": tru\n}");

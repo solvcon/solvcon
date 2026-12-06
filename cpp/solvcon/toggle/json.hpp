@@ -111,7 +111,12 @@ public:
     /// Parse a whole document; trailing text other than whitespace is an error.
     static JsonValue parse(std::string const & text);
 
+    /// Write the value with two-space indentation and sorted object keys.
+    std::string dump() const;
+
 private:
+
+    void dump_to(std::string & out, size_t indent) const;
 
     std::variant<std::monostate, bool, int64_t, double, std::string, std::shared_ptr<array_type>, std::shared_ptr<object_type>> m_data;
 

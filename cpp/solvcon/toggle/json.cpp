@@ -400,9 +400,122 @@ private:
 
 } /* end namespace */
 
+static void dump_string(std::string & out, std::string const & s)
+{
+    out.push_back('"');
+    for (char const c : s)
+    {
+        switch (c)
+        {
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            if (static_cast<unsigned char>(c) < 0x20)
+            {
+                out += std::format("\\u{:04x}", static_cast<unsigned>(c));
+            }
+            else
+            {
+                out.push_back(c);
+            }
+        }
+    }
+    out.push_back('"');
+}
+
 JsonValue JsonValue::parse(std::string const & text)
 {
     return JsonParser(text).parse_document();
+}
+
+std::string JsonValue::dump() const
+{
+    std::string out;
+    dump_to(out, 0);
+    out.push_back('\n');
+    return out;
+}
+
+// The recursion is bounded by the depth of a parsed or built document.
+void JsonValue::dump_to(std::string & out, size_t indent) const // NOLINT(misc-no-recursion)
+{
+    std::string const pad(indent + 2, ' ');
+    if (is_null())
+    {
+        out += "null";
+    }
+    else if (is_bool())
+    {
+        out += as_bool() ? "true" : "false";
+    }
+    else if (is_int())
+    {
+        out += std::to_string(as_int());
+    }
+    else if (is_real())
+    {
+        // The shortest form that reads back to the same double.
+        std::string text = std::format("{}", as_real());
+        if (text.find_first_of(".eEn") == std::string::npos)
+        {
+            text += ".0";
+        }
+        out += text;
+    }
+    else if (is_string())
+    {
+        dump_string(out, as_string());
+    }
+    else if (is_array())
+    {
+        array_type const & items = as_array();
+        if (items.empty())
+        {
+            out += "[]";
+            return;
+        }
+        out += "[\n";
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+            out += pad;
+            items[i].dump_to(out, indent + 2);
+            out += (i + 1 < items.size()) ? ",\n" : "\n";
+        }
+        out += std::string(indent, ' ') + "]";
+    }
+    else
+    {
+        object_type const & members = as_object();
+        if (members.empty())
+        {
+            out += "{}";
+            return;
+        }
+        out += "{\n";
+        size_t i = 0;
+        for (auto const & [name, value] : members)
+        {
+            out += pad;
+            dump_string(out, name);
+            out += ": ";
+            value.dump_to(out, indent + 2);
+            out += (++i < members.size()) ? ",\n" : "\n";
+        }
+        out += std::string(indent, ' ') + "}";
+    }
 }
 
 } /* end namespace solvcon */
