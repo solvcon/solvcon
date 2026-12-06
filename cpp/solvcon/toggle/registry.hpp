@@ -22,8 +22,13 @@
 #include <solvcon/toggle/toggle.hpp>
 
 #include <array>
+#include <atomic>
+#include <bit>
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -53,6 +58,21 @@ enum class ToggleType : uint8_t
 }; /* end enum class ToggleType */
 
 /**
+ * How code consumes a setting.
+ *
+ * @ingroup group_core
+ */
+enum class ToggleMode : uint8_t
+{
+    /// An atomic register; a change after the first read takes effect at once.
+    Live,
+    /// The first consumer read fixes the value for the life of the process.
+    Latched,
+    /// Read by key under the lock, returning a copy.
+    Lookup,
+}; /* end enum class ToggleMode */
+
+/**
  * Source layer of a value. A higher layer wins.
  *
  * @ingroup group_core
@@ -74,6 +94,7 @@ inline constexpr uint8_t TOGGLE_ALL_LAYERS = (1U << TOGGLE_LAYER_COUNT) - 1U;
 constexpr uint8_t toggle_layer_bit(ToggleLayer layer) { return static_cast<uint8_t>(1U << static_cast<uint8_t>(layer)); }
 
 char const * toggle_type_name(ToggleType type);
+char const * toggle_mode_name(ToggleMode mode);
 char const * toggle_layer_name(ToggleLayer layer);
 char const * toggle_category_name(ToggleCategory category);
 
@@ -102,6 +123,7 @@ struct ToggleSpec
     std::string doc{};
     std::string owner{};
     ToggleCategory category = ToggleCategory::Ops;
+    ToggleMode mode = ToggleMode::Live;
     /// Inclusive bounds for an integer or a real.
     std::optional<double> min_value{};
     std::optional<double> max_value{};
@@ -113,6 +135,20 @@ struct ToggleSpec
     bool gui_only = false;
     // NOLINTEND(readability-redundant-member-init)
 }; /* end struct ToggleSpec */
+
+/**
+ * A change delivered to an on_change callback.
+ *
+ * @ingroup group_core
+ */
+struct ToggleChange
+{
+    std::string key;
+    ToggleValue old_value;
+    ToggleValue new_value;
+    ToggleLayer layer = ToggleLayer::Default;
+    std::string source;
+}; /* end struct ToggleChange */
 
 /**
  * Why a setting has the value it has.
@@ -128,6 +164,8 @@ struct ToggleExplanation
     ToggleValue default_value;
     std::array<std::optional<ToggleValue>, TOGGLE_LAYER_COUNT> layer_values;
     std::array<std::string, TOGGLE_LAYER_COUNT> layer_sources;
+    /// A user-layer write to a latched key that waits for a restart.
+    bool restart_pending = false;
     ToggleSpec spec;
 }; /* end struct ToggleExplanation */
 
@@ -142,6 +180,123 @@ struct ToggleWarning
     std::string source;
     std::string message;
 }; /* end struct ToggleWarning */
+
+namespace detail
+{
+
+struct ToggleRegistryObservers
+{
+    using callback_type = std::shared_ptr<std::function<void(ToggleChange const &)>>;
+    std::mutex mutex;
+    uint64_t next_id = 0;
+    std::map<std::string, std::vector<std::pair<uint64_t, callback_type>>> map;
+}; /* end struct ToggleRegistryObservers */
+
+} /* end namespace detail */
+
+/**
+ * RAII handle for one registry subscription; dropping it unsubscribes.
+ *
+ * @ingroup group_core
+ */
+class ToggleWatch
+{
+
+public:
+
+    ToggleWatch() = default;
+    ToggleWatch(std::shared_ptr<detail::ToggleRegistryObservers> const & observers, std::string pattern, uint64_t id)
+        : m_observers(observers)
+        , m_pattern(std::move(pattern))
+        , m_id(id)
+    {
+    }
+    ToggleWatch(ToggleWatch const &) = delete;
+    ToggleWatch & operator=(ToggleWatch const &) = delete;
+    ToggleWatch(ToggleWatch && other) noexcept { swap(other); }
+    ToggleWatch & operator=(ToggleWatch && other) noexcept
+    {
+        if (this != &other)
+        {
+            reset();
+            swap(other);
+        }
+        return *this;
+    }
+    ~ToggleWatch() { reset(); }
+
+    bool active() const { return !m_observers.expired() && m_id != 0; }
+    void reset();
+
+private:
+
+    void swap(ToggleWatch & other) noexcept
+    {
+        m_observers.swap(other.m_observers);
+        m_pattern.swap(other.m_pattern);
+        std::swap(m_id, other.m_id);
+    }
+
+    std::weak_ptr<detail::ToggleRegistryObservers> m_observers;
+    std::string m_pattern;
+    uint64_t m_id = 0;
+
+}; /* end class ToggleWatch */
+
+class ToggleRegistry;
+
+/**
+ * Read-only handle to the register of a live setting.
+ *
+ * A read is one relaxed atomic load. The handle cannot write, so no write can
+ * skip validation or notification.
+ *
+ * @ingroup group_core
+ */
+template <typename T>
+class ToggleHandle
+{
+
+public:
+
+    ToggleHandle() = default;
+
+    bool valid() const { return nullptr != m_register; }
+    explicit operator bool() const { return valid(); }
+
+    T load() const
+    {
+        if (!valid())
+        {
+            throw std::out_of_range("ToggleHandle: invalid handle");
+        }
+        uint64_t const bits = m_register->load(std::memory_order_relaxed);
+        if constexpr (std::is_same_v<T, bool>)
+        {
+            return bits != 0;
+        }
+        else if constexpr (std::is_same_v<T, double>)
+        {
+            return std::bit_cast<double>(bits);
+        }
+        else
+        {
+            return static_cast<T>(std::bit_cast<int64_t>(bits));
+        }
+    }
+
+private:
+
+    friend class ToggleRegistry;
+
+    explicit ToggleHandle(std::atomic<uint64_t> const * reg)
+        : m_register(reg)
+    {
+    }
+
+    std::atomic<uint64_t> const * m_register = nullptr;
+
+}; /* end class ToggleHandle */
 
 /**
  * The declared settings registry.
@@ -176,12 +331,16 @@ public:
     std::vector<std::string> keys() const;
     ToggleSpec spec(std::string const & key) const;
 
-    /// Read the effective value and mark the key read.
+    /// Read the effective value; marks the key read and latches a latched key.
     ToggleValue get(std::string const & key) const;
     template <typename T>
     T get_as(std::string const & key) const;
     /// The index of a choice key's effective value.
     int64_t choice_index(std::string const & key) const;
+
+    /// Bind a read-only handle to a live key of a scalar type.
+    template <typename T>
+    ToggleHandle<T> handle(std::string const & key) const;
 
     /**
      * Set a value in a layer.
@@ -203,6 +362,14 @@ public:
     ToggleExplanation explain(std::string const & key) const;
     /// Every value that differs from its default, with the layer that set it.
     std::string report() const;
+
+    /**
+     * Subscribe to a key or to a namespace prefix ending in ".". An empty
+     * pattern watches every key. Callbacks run on the writer's thread after
+     * the lock is released.
+     */
+    [[nodiscard]] ToggleWatch on_change(std::string const & pattern, std::function<void(ToggleChange const &)> callback);
+    void clear_observers();
 
     std::vector<ToggleWarning> warnings() const;
     void clear_warnings();
@@ -230,6 +397,34 @@ public:
     void save_user_file() { save_user_file(m_user_file.empty() ? default_user_file() : m_user_file); }
     std::string const & user_file() const { return m_user_file; }
 
+    /// Hold the lock while reading several keys, for a consistent snapshot.
+    class SnapshotReader
+    {
+
+    public:
+
+        explicit SnapshotReader(ToggleRegistry const & registry)
+            : m_registry(&registry)
+            , m_guard(registry.m_mutex)
+        {
+        }
+
+        template <typename T>
+        T get(std::string const & key) const
+        {
+            return std::get<T>(m_registry->get_locked(key));
+        }
+        int64_t choice_index(std::string const & key) const { return m_registry->choice_index_locked(key); }
+
+    private:
+
+        ToggleRegistry const * m_registry;
+        std::unique_lock<std::mutex> m_guard;
+
+    }; /* end class SnapshotReader */
+
+    SnapshotReader snapshot() const { return SnapshotReader(*this); }
+
     /// The current format number of the settings file.
     static constexpr int64_t FILE_FORMAT = 1;
 
@@ -242,8 +437,12 @@ private:
         std::array<std::string, TOGGLE_LAYER_COUNT> sources;
         ToggleValue effective;
         ToggleLayer effective_layer = ToggleLayer::Default;
+        // A user write to a latched key changes its slot source but not the value in force.
         std::string effective_source;
+        std::atomic<uint64_t> * reg = nullptr;
         mutable bool read = false;
+        mutable bool latched = false;
+        bool restart_pending = false;
     }; /* end struct Entry */
 
     struct Write
@@ -268,22 +467,27 @@ private:
     // Convert and validate a value against a declaration, or return an error message.
     static std::optional<std::string> coerce(ToggleSpec const & spec, ToggleValue & value, bool from_text);
 
-    // Apply one write under the lock. A lenient write records a warning
-    // instead of raising.
-    void apply_locked(Write const & write, bool lenient);
+    // Apply one write under the lock. Returns the change to fire, if any. A
+    // lenient write records a warning instead of raising.
+    std::optional<ToggleChange> apply_locked(Write const & write, bool lenient);
     static void recompute_locked(Entry & entry);
+    static void store_register(Entry const & entry);
     void warn_locked(std::string const & key, std::string const & source, std::string const & message);
 
     void submit(Write const & write, bool lenient);
+    void notify(std::vector<ToggleChange> const & changes) const;
 
     mutable std::mutex m_mutex;
     std::map<std::string, Entry> m_entries;
+    std::deque<std::atomic<uint64_t>> m_registers;
     std::vector<ToggleWarning> m_warnings;
     // User-layer keys this process changed, for the merge on save.
     std::set<std::string> m_dirty_user;
     bool m_user_file_loaded = false;
     bool m_user_file_readonly = false;
     std::string m_user_file;
+
+    std::shared_ptr<detail::ToggleRegistryObservers> m_observers = std::make_shared<detail::ToggleRegistryObservers>();
 
 }; /* end class ToggleRegistry */
 
@@ -296,6 +500,36 @@ T ToggleRegistry::get_as(std::string const & key) const
         throw std::invalid_argument("ToggleRegistry::get_as: key \"" + key + "\" has a different type");
     }
     return std::get<T>(value);
+}
+
+template <typename T>
+ToggleHandle<T> ToggleRegistry::handle(std::string const & key) const
+{
+    std::scoped_lock const guard(m_mutex);
+    Entry const & entry = entry_locked(key);
+    bool type_ok = false;
+    if constexpr (std::is_same_v<T, bool>)
+    {
+        type_ok = entry.spec.type == ToggleType::Bool;
+    }
+    else if constexpr (std::is_same_v<T, double>)
+    {
+        type_ok = entry.spec.type == ToggleType::Real;
+    }
+    else if constexpr (std::is_enum_v<T>)
+    {
+        type_ok = entry.spec.type == ToggleType::Choice;
+    }
+    else
+    {
+        type_ok = entry.spec.type == ToggleType::Int;
+    }
+    if (!type_ok || entry.spec.mode != ToggleMode::Live)
+    {
+        throw std::invalid_argument("ToggleRegistry::handle: key \"" + key + "\" is not a live key of this type");
+    }
+    entry.read = true;
+    return ToggleHandle<T>(entry.reg);
 }
 
 } /* end namespace solvcon */

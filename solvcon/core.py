@@ -99,6 +99,7 @@ list_of_toggle = [
     'ToggleCategory',
     'ToggleSubscription',
     'ToggleRegistry',
+    'ToggleWatch',
     'METAL_BUILT',
     'metal_running',
 ]

@@ -10,7 +10,7 @@ import unittest
 
 import solvcon
 from solvcon import core, setting
-from solvcon.setting import Bool, Choice, Int, Real, Setting
+from solvcon.setting import Bool, Choice, Int, Real, Setting, String
 
 
 def _reg(*decls):
@@ -73,6 +73,13 @@ class DeclarationTC(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not one of the choices"):
             _reg(Setting("a.c", Choice("x", "y"), "z", doc="d", owner="o"))
 
+    def test_string_cannot_be_live(self):
+        with self.assertRaisesRegex(ValueError, "cannot be live"):
+            _reg(Setting("a.s", String(), "", doc="d", owner="o",
+                         mode="live"))
+        reg = _reg(Setting("a.s", String(), "x", doc="d", owner="o"))
+        self.assertEqual(reg.spec("a.s")["mode"], "lookup")
+
 
 class ValueTC(unittest.TestCase):
 
@@ -132,6 +139,17 @@ class LayerTC(unittest.TestCase):
         self.assertIn("from the user layer", setting.explain(
             "pilot.theme.mode", reg))
 
+    def test_shadowed_write_fires_nothing(self):
+        reg = _reg(_mode())
+        seen = []
+        watch = reg.on_change("pilot.theme.mode", seen.append)
+        reg.set("pilot.theme.mode", "light", layer="session")
+        reg.set("pilot.theme.mode", "dark", layer="user")
+        self.assertEqual(reg["pilot.theme.mode"], "light")
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0]["new"], "light")
+        self.assertTrue(watch.active)
+
     def test_layers_field_limits_writers(self):
         reg = _reg(_flag(layers=["session", "test"]))
         with self.assertRaisesRegex(ValueError, "runtime layer may not"):
@@ -144,6 +162,32 @@ class LayerTC(unittest.TestCase):
         reg.set("pilot.theme.mode", "dark", layer="user", source="f.json")
         self.assertEqual(reg.report(),
                          "pilot.theme.mode = dark  [user: f.json]\n")
+
+
+class ModeTC(unittest.TestCase):
+
+    def test_latched(self):
+        reg = _reg(Setting("core.threads", Int(min=1), 4, doc="Threads.",
+                           owner="core", mode="latched"))
+        reg.set("core.threads", 8, layer="session")
+        self.assertEqual(reg["core.threads"], 8)
+        # After the first read only a saved user change is accepted, and it
+        # waits for a restart.
+        reg.set("core.threads", 2, layer="user")
+        self.assertEqual(reg["core.threads"], 8)
+        self.assertTrue(reg.explain("core.threads")["restart_pending"])
+        with self.assertRaisesRegex(ValueError, "latched"):
+            reg["core.threads"] = 16
+
+    def test_latched_user_reset_waits_for_restart(self):
+        reg = _reg(Setting("core.threads", Int(min=1), 4, doc="Threads.",
+                           owner="core", mode="latched"))
+        reg.set("core.threads", 8, layer="user", source="settings.json")
+        self.assertEqual(reg["core.threads"], 8)
+        reg.unset("core.threads", layer="user")
+        ex = reg.explain("core.threads")
+        self.assertEqual((ex['value'], ex['source']), (8, "settings.json"))
+        self.assertTrue(ex["restart_pending"])
 
 
 class FileTC(unittest.TestCase):
