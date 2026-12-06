@@ -33,6 +33,7 @@ __all__ = [
     'Setting',
     'registry',
     'declare',
+    'declare_family',
     'ns',
     'consume_set_arguments',
     'apply_session',
@@ -113,7 +114,7 @@ class Setting(object):
     """
 
     def __init__(self, key, type, default, doc, owner, category='ops',
-                 mode=None, layers=None, gui_only=False):
+                 mode=None, expires=None, layers=None, gui_only=False):
         self.key = key
         self.type = type
         self.default = default
@@ -121,7 +122,7 @@ class Setting(object):
             'doc': doc, 'owner': owner, 'category': category,
             'mode': mode or ('lookup' if isinstance(type, String)
                              else 'live'),
-            'layers': layers, 'gui_only': gui_only,
+            'expires': expires, 'layers': layers, 'gui_only': gui_only,
         }
 
     def fields(self):
@@ -141,6 +142,15 @@ def declare(settings, reg=None):
     reg = registry() if reg is None else reg
     for setting in settings:
         reg.declare(**setting.fields())
+
+
+def declare_family(pattern, template, reg=None):
+    """Declare every key under ``pattern`` (``prefix.*``) from the
+    :class:`Setting` ``template``, whose own key is ignored."""
+    reg = registry() if reg is None else reg
+    fields = template.fields()
+    del fields['key']
+    reg.declare_family(pattern, **fields)
 
 
 class _Namespace(object):

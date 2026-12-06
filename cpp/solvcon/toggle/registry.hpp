@@ -129,6 +129,8 @@ struct ToggleSpec
     std::optional<double> max_value{};
     /// The names of a choice, in index order.
     std::vector<std::string> choices{};
+    /// Removal date as YYYY-MM-DD; required for release and experiment keys.
+    std::string expires{};
     /// Bit mask of the layers allowed to set the key.
     uint8_t layers = TOGGLE_ALL_LAYERS;
     /// Read only on a GUI path, so a headless coverage run does not flag it.
@@ -328,6 +330,15 @@ public:
      */
     void declare(ToggleSpec spec);
 
+    /**
+     * Declare a family of keys made at runtime. The pattern ends in ".*";
+     * every key under the prefix is declared from the template on first use.
+     */
+    void declare_family(std::string const & pattern, ToggleSpec spec);
+
+    /// Map a removed key to its replacement until the given date.
+    void retire(std::string const & old_key, std::string const & new_key, std::string const & until);
+
     bool declared(std::string const & key) const;
     std::vector<std::string> keys() const;
     ToggleSpec spec(std::string const & key) const;
@@ -392,6 +403,10 @@ public:
     /// Declared keys that no consumer read; gui_only keys are left out.
     std::vector<std::string> unread_keys() const;
     void reset_read_marks();
+
+    /// Lifecycle problems as of the given YYYY-MM-DD date.
+    std::vector<std::string> check_lifecycle(std::string const & today) const;
+    static std::string today();
 
     /// The configuration directory: SOLVCON_CONFIG_HOME, else XDG_CONFIG_HOME/solvcon, else ~/.config/solvcon.
     static std::string config_home();
@@ -478,12 +493,21 @@ private:
         std::string source;
     }; /* end struct Write */
 
+    struct Retired
+    {
+        std::string new_key;
+        std::string until;
+    }; /* end struct Retired */
+
     ToggleValue get_locked(std::string const & key) const;
     int64_t choice_index_locked(std::string const & key) const;
     Entry const & entry_locked(std::string const & key) const;
 
     static void check_spec(ToggleSpec const & spec);
     void check_namespace_locked(std::string const & key) const;
+    std::string resolve_retired_locked(std::string const & key, bool strict);
+    ToggleSpec const * family_locked(std::string const & key) const;
+    bool declare_from_family_locked(std::string const & key);
     void declare_locked(ToggleSpec spec);
 
     // Convert and validate a value against a declaration, or return an error message.
@@ -503,6 +527,9 @@ private:
     std::map<std::string, Entry> m_entries;
     std::deque<std::atomic<uint64_t>> m_registers;
     std::map<std::string, std::array<std::optional<PendingValue>, TOGGLE_LAYER_COUNT>> m_pending;
+    std::map<std::string, ToggleSpec> m_families;
+    std::map<std::string, Retired> m_retired;
+    std::set<std::string> m_retired_warned;
     std::vector<ToggleWarning> m_warnings;
     // User-layer keys this process changed, for the merge on save.
     std::set<std::string> m_dirty_user;

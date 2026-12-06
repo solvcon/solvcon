@@ -62,7 +62,7 @@ ToggleSpec make_spec(pybind11::kwargs const & kw)
     };
     for (auto const & item : kw)
     {
-        static std::set<std::string> const known{"key", "type", "default", "doc", "owner", "category", "mode", "min", "max", "choices", "layers", "gui_only"};
+        static std::set<std::string> const known{"key", "type", "default", "doc", "owner", "category", "mode", "min", "max", "choices", "expires", "layers", "gui_only"};
         auto const name = item.first.cast<std::string>();
         if (!known.contains(name))
         {
@@ -104,6 +104,10 @@ ToggleSpec make_spec(pybind11::kwargs const & kw)
     {
         spec.choices = v.cast<std::vector<std::string>>();
     }
+    if (py::object const v = take("expires"); !v.is_none())
+    {
+        spec.expires = v.cast<std::string>();
+    }
     if (py::object const v = take("layers"); !v.is_none())
     {
         spec.layers = toggle_layer_bit(ToggleLayer::Default);
@@ -133,6 +137,7 @@ pybind11::dict spec_to_dict(ToggleSpec const & spec)
     out["min"] = spec.min_value ? py::cast(*spec.min_value) : py::none();
     out["max"] = spec.max_value ? py::cast(*spec.max_value) : py::none();
     out["choices"] = spec.choices;
+    out["expires"] = spec.expires;
     py::list layers;
     for (size_t i = 1; i < TOGGLE_LAYER_COUNT; ++i)
     {
@@ -231,6 +236,7 @@ WrapToggleRegistry::WrapToggleRegistry(pybind11::module & mod, char const * pyna
             [](py::object const &) -> auto &
             { return wrapped_type::instance(); })
         .def_static("valid_key", &wrapped_type::valid_key, py::arg("key"))
+        .def_static("today", &wrapped_type::today)
         .def_static("config_home", &wrapped_type::config_home)
         .def_static("default_user_file", &wrapped_type::default_user_file)
         .def_readonly_static("FILE_FORMAT", &wrapped_type::FILE_FORMAT)
@@ -242,6 +248,20 @@ WrapToggleRegistry::WrapToggleRegistry(pybind11::module & mod, char const * pyna
             "declare",
             [](wrapped_type & self, py::kwargs const & kw)
             { self.declare(detail::make_spec(kw)); })
+        .def(
+            "declare_family",
+            [](wrapped_type & self, std::string const & pattern, py::kwargs const & kw)
+            {
+                py::kwargs fields; // NOLINT(misc-const-correctness) Item assignment mutates it.
+                for (auto const & item : kw)
+                {
+                    fields[item.first] = item.second;
+                }
+                fields["key"] = "family";
+                self.declare_family(pattern, detail::make_spec(fields));
+            },
+            py::arg("pattern"))
+        .def("retire", &wrapped_type::retire, py::arg("old_key"), py::arg("new_key"), py::arg("until"))
         .def("declared", &wrapped_type::declared, py::arg("key"))
         .def("__contains__", &wrapped_type::declared, py::arg("key"))
         .def("keys", &wrapped_type::keys)
@@ -316,6 +336,7 @@ WrapToggleRegistry::WrapToggleRegistry(pybind11::module & mod, char const * pyna
         .def("clear_warnings", &wrapped_type::clear_warnings)
         .def("unread_keys", &wrapped_type::unread_keys)
         .def("reset_read_marks", &wrapped_type::reset_read_marks)
+        .def("check_lifecycle", &wrapped_type::check_lifecycle, py::arg("today"))
         //
         ;
 

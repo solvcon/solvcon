@@ -247,6 +247,39 @@ class PendingTC(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "app.typo"):
             reg2.settle(strict=True)
 
+    def test_family(self):
+        reg = _reg()
+        reg.apply_set_arguments(["agent.backend.local.url=http://x"])
+        setting.declare_family(
+            "agent.backend.*",
+            Setting("", String(), "", doc="A backend knob.", owner="agent"),
+            reg)
+        self.assertEqual(reg["agent.backend.local.url"], "http://x")
+        reg["agent.backend.remote.model"] = "m1"
+        self.assertEqual(reg.spec("agent.backend.remote.model")["owner"],
+                         "agent")
+
+    def test_nested_family_takes_the_longest_prefix(self):
+        reg = _reg()
+        setting.declare_family(
+            "app.*", Setting("", Bool(), False, doc="d", owner="o"), reg)
+        setting.declare_family(
+            "app.solver.*", Setting("", Int(), 1, doc="d", owner="o"), reg)
+        reg["app.solver.steps"] = 5
+        self.assertEqual(reg["app.solver.steps"], 5)
+        reg["app.verbose"] = True
+        self.assertIs(reg["app.verbose"], True)
+
+    def test_retired_key(self):
+        reg = _reg(_mode())
+        reg.retire("pilot.theme", "pilot.theme.mode", "2999-01-01")
+        reg.set("pilot.theme", "dark", layer="user")
+        self.assertEqual(reg["pilot.theme.mode"], "dark")
+        self.assertIn("retired", reg.warnings()[0]["message"])
+        reg.retire("pilot.old", "pilot.theme.mode", "2000-01-01")
+        with self.assertRaisesRegex(ValueError, "removed on 2000-01-01"):
+            reg["pilot.old"] = "dark"
+
 
 class FileTC(unittest.TestCase):
 
