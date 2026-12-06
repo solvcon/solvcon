@@ -1,0 +1,303 @@
+#pragma once
+
+/*
+ * Copyright (c) 2026, solvcon team <contact@solvcon.net>
+ * BSD 3-Clause License, see COPYING
+ */
+
+/**
+ * @file
+ * The declared settings registry.
+ *
+ * Every setting is declared once with its type, default, documentation, owner
+ * and lifecycle. Values arrive in ordered layers, the registry keeps the value
+ * of each layer, and explain() tells where the effective value came from.
+ *
+ * The registry depends only on the standard library, so a pure C++ program can
+ * read its settings without Qt or Python.
+ *
+ * @ingroup group_core
+ */
+
+#include <solvcon/toggle/toggle.hpp>
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace solvcon
+{
+
+/**
+ * Value type of a setting.
+ *
+ * Integer width and numeric ranges are validators, not storage types. A choice
+ * is a closed list of names stored as its index.
+ *
+ * @ingroup group_core
+ */
+enum class ToggleType : uint8_t
+{
+    Bool,
+    Int,
+    Real,
+    String,
+    Choice,
+}; /* end enum class ToggleType */
+
+/**
+ * Source layer of a value. A higher layer wins.
+ *
+ * @ingroup group_core
+ */
+enum class ToggleLayer : uint8_t
+{
+    Default,
+    User,
+    Session,
+    Runtime,
+    Test,
+}; /* end enum class ToggleLayer */
+
+inline constexpr size_t TOGGLE_LAYER_COUNT = 5;
+
+/// Bit mask naming every layer.
+inline constexpr uint8_t TOGGLE_ALL_LAYERS = (1U << TOGGLE_LAYER_COUNT) - 1U;
+
+constexpr uint8_t toggle_layer_bit(ToggleLayer layer) { return static_cast<uint8_t>(1U << static_cast<uint8_t>(layer)); }
+
+char const * toggle_type_name(ToggleType type);
+char const * toggle_layer_name(ToggleLayer layer);
+char const * toggle_category_name(ToggleCategory category);
+
+/**
+ * A setting value at the API surface. A choice travels as its name.
+ *
+ * @ingroup group_core
+ */
+using ToggleValue = std::variant<bool, int64_t, double, std::string>;
+
+std::string toggle_value_text(ToggleValue const & value);
+
+/**
+ * The declaration of one setting.
+ *
+ * @ingroup group_core
+ */
+struct ToggleSpec
+{
+    // The {} initializers let a designated initializer skip a member without
+    // clang's -Wmissing-designated-field-initializers.
+    // NOLINTBEGIN(readability-redundant-member-init)
+    std::string key{};
+    ToggleType type = ToggleType::Bool;
+    ToggleValue default_value = false;
+    std::string doc{};
+    std::string owner{};
+    ToggleCategory category = ToggleCategory::Ops;
+    /// Inclusive bounds for an integer or a real.
+    std::optional<double> min_value{};
+    std::optional<double> max_value{};
+    /// The names of a choice, in index order.
+    std::vector<std::string> choices{};
+    /// Bit mask of the layers allowed to set the key.
+    uint8_t layers = TOGGLE_ALL_LAYERS;
+    /// Read only on a GUI path, so a headless coverage run does not flag it.
+    bool gui_only = false;
+    // NOLINTEND(readability-redundant-member-init)
+}; /* end struct ToggleSpec */
+
+/**
+ * Why a setting has the value it has.
+ *
+ * @ingroup group_core
+ */
+struct ToggleExplanation
+{
+    std::string key;
+    ToggleValue value;
+    ToggleLayer layer = ToggleLayer::Default;
+    std::string source;
+    ToggleValue default_value;
+    std::array<std::optional<ToggleValue>, TOGGLE_LAYER_COUNT> layer_values;
+    std::array<std::string, TOGGLE_LAYER_COUNT> layer_sources;
+    ToggleSpec spec;
+}; /* end struct ToggleExplanation */
+
+/**
+ * A problem found while loading values, reported without raising.
+ *
+ * @ingroup group_core
+ */
+struct ToggleWarning
+{
+    std::string key;
+    std::string source;
+    std::string message;
+}; /* end struct ToggleWarning */
+
+/**
+ * The declared settings registry.
+ *
+ * @ingroup group_core
+ */
+class ToggleRegistry
+{
+
+public:
+
+    /// The process-wide registry.
+    static ToggleRegistry & instance();
+
+    ToggleRegistry() = default;
+    ToggleRegistry(ToggleRegistry const &) = delete;
+    ToggleRegistry(ToggleRegistry &&) = delete;
+    ToggleRegistry & operator=(ToggleRegistry const &) = delete;
+    ToggleRegistry & operator=(ToggleRegistry &&) = delete;
+    ~ToggleRegistry() = default;
+
+    /// True when the key matches the dotted lowercase key grammar.
+    static bool valid_key(std::string const & key);
+
+    /**
+     * Declare a setting. A second declaration with the same type and default
+     * is idempotent; any other difference is an error.
+     */
+    void declare(ToggleSpec spec);
+
+    bool declared(std::string const & key) const;
+    std::vector<std::string> keys() const;
+    ToggleSpec spec(std::string const & key) const;
+
+    /// Read the effective value and mark the key read.
+    ToggleValue get(std::string const & key) const;
+    template <typename T>
+    T get_as(std::string const & key) const;
+    /// The index of a choice key's effective value.
+    int64_t choice_index(std::string const & key) const;
+
+    /**
+     * Set a value in a layer.
+     *
+     * The value is validated against the declaration and an invalid value
+     * raises, and so does a write to an undeclared key.
+     */
+    void set(std::string const & key, ToggleValue const & value, ToggleLayer layer = ToggleLayer::Runtime, std::string const & source = "");
+    /// A string literal is a string, not the bool it would otherwise convert to.
+    void set(std::string const & key, char const * value, ToggleLayer layer = ToggleLayer::Runtime, std::string const & source = "")
+    {
+        set(key, ToggleValue(std::string(value)), layer, source);
+    }
+    /// Set from text, as a --set argument would, converted by the declared type.
+    void set_text(std::string const & key, std::string const & text, ToggleLayer layer, std::string const & source = "");
+    /// Clear a layer's value; the next lower layer takes over.
+    void unset(std::string const & key, ToggleLayer layer = ToggleLayer::Runtime);
+
+    ToggleExplanation explain(std::string const & key) const;
+    /// Every value that differs from its default, with the layer that set it.
+    std::string report() const;
+
+    std::vector<ToggleWarning> warnings() const;
+    void clear_warnings();
+
+    /// Declared keys that no consumer read; gui_only keys are left out.
+    std::vector<std::string> unread_keys() const;
+    void reset_read_marks();
+
+    /// The configuration directory: SOLVCON_CONFIG_HOME, else XDG_CONFIG_HOME/solvcon, else ~/.config/solvcon.
+    static std::string config_home();
+    static std::string default_user_file();
+
+    /**
+     * Read the user layer from a settings file. A missing file is empty; a
+     * malformed file or value is reported as a warning and never raises.
+     */
+    void load_user_file(std::string const & path);
+    /// Load the default user file once per process.
+    void ensure_user_file_loaded();
+    /**
+     * Merge the user-layer keys this process changed into the file, under an
+     * advisory lock, keeping every other key in the file.
+     */
+    void save_user_file(std::string const & path);
+    void save_user_file() { save_user_file(m_user_file.empty() ? default_user_file() : m_user_file); }
+    std::string const & user_file() const { return m_user_file; }
+
+    /// The current format number of the settings file.
+    static constexpr int64_t FILE_FORMAT = 1;
+
+private:
+
+    struct Entry
+    {
+        ToggleSpec spec;
+        std::array<std::optional<ToggleValue>, TOGGLE_LAYER_COUNT> slots;
+        std::array<std::string, TOGGLE_LAYER_COUNT> sources;
+        ToggleValue effective;
+        ToggleLayer effective_layer = ToggleLayer::Default;
+        std::string effective_source;
+        mutable bool read = false;
+    }; /* end struct Entry */
+
+    struct Write
+    {
+        std::string key;
+        std::optional<ToggleValue> value;
+        bool from_text = false;
+        // A value read from the user file is not a change this process made.
+        bool from_file = false;
+        ToggleLayer layer = ToggleLayer::Runtime;
+        std::string source;
+    }; /* end struct Write */
+
+    ToggleValue get_locked(std::string const & key) const;
+    int64_t choice_index_locked(std::string const & key) const;
+    Entry const & entry_locked(std::string const & key) const;
+
+    static void check_spec(ToggleSpec const & spec);
+    void check_namespace_locked(std::string const & key) const;
+    void declare_locked(ToggleSpec spec);
+
+    // Convert and validate a value against a declaration, or return an error message.
+    static std::optional<std::string> coerce(ToggleSpec const & spec, ToggleValue & value, bool from_text);
+
+    // Apply one write under the lock. A lenient write records a warning
+    // instead of raising.
+    void apply_locked(Write const & write, bool lenient);
+    static void recompute_locked(Entry & entry);
+    void warn_locked(std::string const & key, std::string const & source, std::string const & message);
+
+    void submit(Write const & write, bool lenient);
+
+    mutable std::mutex m_mutex;
+    std::map<std::string, Entry> m_entries;
+    std::vector<ToggleWarning> m_warnings;
+    // User-layer keys this process changed, for the merge on save.
+    std::set<std::string> m_dirty_user;
+    bool m_user_file_loaded = false;
+    bool m_user_file_readonly = false;
+    std::string m_user_file;
+
+}; /* end class ToggleRegistry */
+
+template <typename T>
+T ToggleRegistry::get_as(std::string const & key) const
+{
+    ToggleValue const value = get(key);
+    if (!std::holds_alternative<T>(value))
+    {
+        throw std::invalid_argument("ToggleRegistry::get_as: key \"" + key + "\" has a different type");
+    }
+    return std::get<T>(value);
+}
+
+} /* end namespace solvcon */
+
+// vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:

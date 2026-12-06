@@ -64,4 +64,13 @@ class CheckTC(unittest.TestCase):
         self.assertEqual((7, 3), (sess.max_steps, sess.steps_per_chunk))
         self.assertEqual(19, len(sess.x))
 
+    def test_the_record_rebuilds_the_setup(self):
+        setup = _setup.ShockTubeSetup(p_right=0.01, ncoord=41)
+        record = setup.record()
+        self.assertEqual(('ShockTubeSetup', 41),
+                         (record['schema'], record['values']['ncoord']))
+        self.assertEqual(setup, _setup.ShockTubeSetup.from_record(record))
+        self.assertEqual(('rho_left', 'p_left', 'rho_right', 'p_right',
+                          'gamma'), _setup.ShockTubeSetup.PROBLEM)
+
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

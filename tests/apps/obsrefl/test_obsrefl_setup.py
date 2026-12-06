@@ -110,4 +110,12 @@ class SetupTC(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1.1 to 20"):
             ReflectionSetup(mach=0.9, nx=8, ny=3).session()
 
+    def test_the_record_rebuilds_the_setup(self):
+        setup = ReflectionSetup(mach=2.0, nx=8.0, cell_type='quad')
+        record = setup.record()
+        self.assertEqual(('ReflectionSetup', 8, 'quad'),
+                         (record['schema'], record['values']['nx'],
+                          record['values']['cell_type']))
+        self.assertEqual(setup, ReflectionSetup.from_record(record))
+
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:
