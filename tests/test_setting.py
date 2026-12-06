@@ -476,4 +476,33 @@ class FileTC(unittest.TestCase):
         self.assertEqual(core.ToggleRegistry.config_home(),
                          solvcon.config.Config.config_home())
 
+
+class HygieneTC(unittest.TestCase):
+
+    def test_unread_keys(self):
+        reg = _reg(_flag("a.read"), _flag("a.unread"),
+                   _flag("a.gui", gui_only=True))
+        reg["a.read"]
+        self.assertEqual(reg.unread_keys(), ["a.unread"])
+
+    def test_lifecycle(self):
+        reg = _reg(_flag("a.rel", category="release"),
+                   _flag("a.exp", category="experiment",
+                         expires="2026-01-01"),
+                   _flag("a.ok", category="experiment",
+                         expires="2027-01-01"))
+        reg.retire("a.gone", "a.ok", "2026-06-01")
+        self.assertEqual(reg.check_lifecycle("2026-11-22"), [
+            "a.exp: expired on 2026-01-01",
+            "a.rel: a release key needs an expiry date",
+            "a.gone: retired key past its removal date 2026-06-01"])
+
+    def test_run_record(self):
+        reg = _reg(_mode(), _flag())
+        reg.set("pilot.theme.mode", "dark", layer="session", source="--set")
+        record = setting.run_record({"mach": 3.0}, reg)
+        self.assertEqual(record["parameters"], {"mach": 3.0})
+        self.assertEqual(record["settings"], {"pilot.theme.mode": {
+            "value": "dark", "layer": "session", "source": "--set"}})
+
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:

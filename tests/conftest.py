@@ -126,4 +126,23 @@ def pytest_collection_finish(session):
 def pytest_runtest_setup(item):
     _hide_windows()
 
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """List the declared settings no test read, the keys that may be dead.
+
+    Each worker of a parallel run holds its own registry, so the report needs
+    a serial run (``PYTEST_JOBS=1``) of the whole suite.
+    """
+    if getattr(config.option, "numprocesses", None):
+        return
+    try:
+        from solvcon import core
+    except ImportError:
+        return
+    unread = core.ToggleRegistry.instance.unread_keys()
+    if unread:
+        terminalreporter.section("settings no test read")
+        for key in unread:
+            terminalreporter.line(key)
+
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:
