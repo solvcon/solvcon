@@ -6,10 +6,10 @@
 valid.
 """
 
-import dataclasses
 import math
-import numbers
 
+from ... import parameter
+from ...parameter import choice, integer, number_text, real
 from ._driver import check_reflection_solvable
 from ._session import ReflectionSession
 
@@ -54,17 +54,12 @@ def max_deflection(gamma, mach, tol=1e-3):
     return lo
 
 
-def _text(value):
-    """Return ``value`` as short as it reads, ``1e-6`` and not ``1e-06``."""
-    text = f"{value:g}"
-    if 'e' in text:
-        mantissa, exponent = text.split('e')
-        text = f"{mantissa}e{int(exponent)}"
-    return text
+#: The density and pressure span decades either way.
+_STATE = (1e-3, 1e6)
 
 
-@dataclasses.dataclass(frozen=True)
-class ReflectionSetup(object):
+@parameter.schema
+class ReflectionSetup(parameter.ParameterSet):
     """Hold the parameters of one reflection run, as the forms edit them:
     the free-stream state the problem is posed with and the numerics it is
     marched with.  They are not data the run computes.
@@ -76,95 +71,37 @@ class ReflectionSetup(object):
     """
 
     #: Ratio of specific heats.
-    gamma: float = 1.4
+    gamma: float = real(1.4, "Gamma", 1.01, 3.0, group='free_stream')
     #: Free-stream density.
-    density: float = 1.0
+    density: float = real(1.0, "Density", *_STATE, group='free_stream')
     #: Free-stream pressure.
-    pressure: float = 1.0
+    pressure: float = real(1.0, "Pressure", *_STATE, group='free_stream')
     #: Free-stream Mach number.
-    mach: float = 3.0
+    mach: float = real(3.0, "Mach", 1.1, 20.0, group='free_stream')
     #: Flow deflection across the incident shock, in degrees.
-    angle: float = 10.0
+    angle: float = real(10.0, "Deflection angle", 0.5, 45.0,
+                        group='free_stream')
+    # The mesh stays coarse enough to march at the frame rate, and the time
+    # step stays under the domain height.
     #: Mesh intervals along x.
-    nx: int = 64
+    nx: int = integer(64, "nx", 4, 1024, group='numerics')
     #: Mesh intervals along y.
-    ny: int = 16
+    ny: int = integer(16, "ny", 2, 256, group='numerics')
     #: The time step of the march.
-    time_increment: float = 2e-3
-    #: The mesh flavor, one of :attr:`CELL_TYPES`.
-    cell_type: str = 'unstructured'
+    time_increment: float = real(2e-3, "Time step", 1e-6, 1.0,
+                                 group='numerics')
+    #: The mesh flavor.
+    cell_type: str = choice('unstructured', "Cell type",
+                            ('unstructured', 'quad', 'triangle'),
+                            group='numerics')
 
-    #: Every field, in the order of the forms and of :meth:`check`.
-    FIELDS = ('gamma', 'density', 'pressure', 'mach', 'angle',
-              'nx', 'ny', 'time_increment', 'cell_type')
-    #: The fields of the free-stream group.
-    FREE_STREAM = FIELDS[:5]
-    #: The fields of the numerics group.
-    NUMERICS = FIELDS[5:]
-    #: The fields that take whole numbers.
-    INTEGERS = ('nx', 'ny')
-    #: The mesh flavors the mesher builds.
-    CELL_TYPES = ('unstructured', 'quad', 'triangle')
-    #: The closed range of each number.  A density or pressure spans
-    #: decades either way, the time step stays under the domain height, and
-    #: the mesh stays coarse enough to march at the frame rate.
-    RANGES = {'gamma': (1.01, 3.0), 'density': (1e-3, 1e6),
-              'pressure': (1e-3, 1e6), 'mach': (1.1, 20.0),
-              'angle': (0.5, 45.0), 'nx': (4, 1024), 'ny': (2, 256),
-              'time_increment': (1e-6, 1.0)}
-    #: What a form and a message call each field.
-    TITLES = {'gamma': "Gamma", 'density': "Density", 'pressure': "Pressure",
-              'mach': "Mach", 'angle': "Deflection angle", 'nx': "nx",
-              'ny': "ny", 'time_increment': "Time step",
-              'cell_type': "Cell type"}
-
-    def replace(self, **values):
-        """Return a copy with ``values`` in place, unchecked.
-
-        :raise TypeError: For a name that is not in :attr:`FIELDS`.
-        """
-        return dataclasses.replace(self, **values)
-
-    def check(self):
-        """Return what is wrong, ``{field: message}`` in :attr:`FIELDS`
-        order, or an empty dict for a valid setup.
-
-        Every field is checked on its own first.  The angle is then checked
-        against the bound :func:`max_deflection` gives, but only while the
-        gamma, the Mach number, and the angle are each in range, since the
-        bound of a bad one would mislead.
-        """
-        errors = {}
-        for name in self.FIELDS:
-            message = self._check_field(name)
-            if message:
-                errors[name] = message
+    def _check_relations(self, errors):
+        # The bound of a gamma, Mach number, or angle out of range would
+        # mislead.
         if not errors.keys() & {'gamma', 'mach', 'angle'}:
             message = self._check_attached()
             if message:
                 errors['angle'] = message
-        return errors
-
-    def _check_field(self, name):
-        """Return what is wrong with one field on its own, or ''."""
-        value = getattr(self, name)
-        title = self.TITLES[name]
-        if 'cell_type' == name:
-            if value in self.CELL_TYPES:
-                return ''
-            return (f"{title} must be one of {', '.join(self.CELL_TYPES)}; "
-                    f"got {value!r}.")
-        lo, hi = self.RANGES[name]
-        span = f"{_text(lo)} to {_text(hi)}"
-        if isinstance(value, bool) or not isinstance(value, numbers.Real):
-            return f"{title} must be a number in {span}; got {value!r}."
-        if not math.isfinite(value):
-            return f"{title} must be a number in {span}; got {value}."
-        if name in self.INTEGERS and value != int(value):
-            return f"{title} must be a whole number in {span}; got {value:g}."
-        if not lo <= value <= hi:
-            return f"{title} must lie in {span}; got {_text(value)}."
-        return ''
 
     def _check_attached(self):
         """Return why the angle detaches a shock at this Mach number and
@@ -172,14 +109,15 @@ class ReflectionSetup(object):
         if _attached(self.gamma, self.mach, self.angle):
             return ''
         title = self.TITLES['angle']
-        where = f"at Mach {_text(self.mach)} and gamma {_text(self.gamma)}"
+        text = number_text
+        where = f"at Mach {text(self.mach)} and gamma {text(self.gamma)}"
         # Floored, so the bound read off the message is itself admissible.
         bound = math.floor(100.0 * max_deflection(self.gamma, self.mach))
         bound /= 100.0
         lo, hi = self.RANGES['angle']
         if bound < lo:
             return (f"{title} must stay below {bound:.2f} deg {where}, "
-                    f"under its range of {_text(lo)} to {_text(hi)}; raise "
+                    f"under its range of {text(lo)} to {text(hi)}; raise "
                     f"Mach or lower gamma.")
         return (f"{title} must stay below {bound:.2f} deg {where}, or the "
                 f"reflected shock detaches.")
@@ -191,8 +129,9 @@ class ReflectionSetup(object):
 
     def summary(self):
         """Return the short name of the run, ``Mach 3, 10 deg, 64 x 16``."""
-        return (f"Mach {_text(self.mach)}, {_text(self.angle)} deg, "
-                f"{_text(self.nx)} x {_text(self.ny)}")
+        text = number_text
+        return (f"Mach {text(self.mach)}, {text(self.angle)} deg, "
+                f"{text(self.nx)} x {text(self.ny)}")
 
     def session(self, max_steps=ReflectionSession.MAX_STEPS,
                 steps_per_chunk=ReflectionSession.STEPS_PER_CHUNK):
@@ -202,9 +141,9 @@ class ReflectionSetup(object):
         :raise ValueError: Naming the first field :meth:`check` finds
             wrong, so no session is built of an invalid setup.
         """
-        errors = self.check()
-        if errors:
-            raise ValueError(next(iter(errors.values())))
+        error = self.first_error()
+        if error:
+            raise ValueError(error)
         return ReflectionSession(
             gamma=float(self.gamma), density=float(self.density),
             pressure=float(self.pressure), mach=float(self.mach),

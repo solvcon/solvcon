@@ -6,10 +6,10 @@
 valid.
 """
 
-import dataclasses
 import math
-import numbers
 
+from ... import parameter
+from ...parameter import integer, real
 from ._riemann import ExactRiemann
 from ._session import ShockTubeSession
 
@@ -18,21 +18,17 @@ __all__ = [
     'number_text',
 ]
 
+#: Write a number as short as it reads, as the messages do.
+number_text = parameter.number_text
 
-def number_text(value):
-    """Return ``value`` as short as it reads, ``1e-6`` and not ``1e-06``.
-
-    :param value: The number.
-    """
-    text = f"{value:g}"
-    if 'e' in text:
-        mantissa, exponent = text.split('e')
-        text = f"{mantissa}e{int(exponent)}"
-    return text
+# A density or pressure spans decades either way, the tube stays inside a
+# range a float spans finely, and the grid stays coarse enough to march at
+# the frame rate.
+_GAS = (1e-6, 1e6)
 
 
-@dataclasses.dataclass(frozen=True)
-class ShockTubeSetup(object):
+@parameter.schema
+class ShockTubeSetup(parameter.ParameterSet):
     """Hold the parameters of one shock-tube run, as the forms edit them:
     the two gases at rest on either side of the diaphragm at x = 0, and the
     grid and the time step the run marches on.  The defaults pose Sod's
@@ -45,70 +41,35 @@ class ShockTubeSetup(object):
     """
 
     #: Density of the left gas.
-    rho_left: float = 1.0
+    rho_left: float = real(1.0, "Left density", *_GAS, group='problem')
     #: Pressure of the left gas.
-    p_left: float = 1.0
+    p_left: float = real(1.0, "Left pressure", *_GAS, group='problem')
     #: Density of the right gas.
-    rho_right: float = 0.125
+    rho_right: float = real(0.125, "Right density", *_GAS, group='problem')
     #: Pressure of the right gas.
-    p_right: float = 0.1
+    p_right: float = real(0.1, "Right pressure", *_GAS, group='problem')
     #: Ratio of specific heats.
-    gamma: float = 1.4
+    gamma: float = real(1.4, "Gamma", 1.01, 3.0, group='problem')
     #: The left end of the tube.
-    xmin: float = -10.0
+    xmin: float = real(-10.0, "x min", -1e6, 1e6, group='numerics')
     #: The right end of the tube.
-    xmax: float = 10.0
+    xmax: float = real(10.0, "x max", -1e6, 1e6, group='numerics')
     #: The grid points, an odd count.
-    ncoord: int = 201
+    ncoord: int = integer(201, "Points", 5, 20001, group='numerics')
     #: The time step of the march.
-    time_increment: float = 0.05
+    time_increment: float = real(0.05, "Time step", 1e-9, 1e3,
+                                 group='numerics')
 
-    #: Every field, in the order of the forms and of :meth:`check`.
-    FIELDS = ('rho_left', 'p_left', 'rho_right', 'p_right', 'gamma',
-              'xmin', 'xmax', 'ncoord', 'time_increment')
-    #: The fields of the problem group.
-    PROBLEM = FIELDS[:5]
-    #: The fields of the numerics group.
-    NUMERICS = FIELDS[5:]
-    #: The fields that take whole numbers.
-    INTEGERS = ('ncoord',)
-    # A density or pressure spans decades either way, the tube stays
-    # inside a range a float spans finely, and the grid stays coarse
-    # enough to march at the frame rate.
-    #: The closed range of each number.
-    RANGES = {'rho_left': (1e-6, 1e6), 'p_left': (1e-6, 1e6),
-              'rho_right': (1e-6, 1e6), 'p_right': (1e-6, 1e6),
-              'gamma': (1.01, 3.0), 'xmin': (-1e6, 1e6),
-              'xmax': (-1e6, 1e6), 'ncoord': (5, 20001),
-              'time_increment': (1e-9, 1e3)}
-    #: What a form and a message call each field.
-    TITLES = {'rho_left': "Left density", 'p_left': "Left pressure",
-              'rho_right': "Right density", 'p_right': "Right pressure",
-              'gamma': "Gamma", 'xmin': "x min", 'xmax': "x max",
-              'ncoord': "Points", 'time_increment': "Time step"}
     #: The largest Courant number the march stays stable at.
     MAX_COURANT = 1.0
 
-    def replace(self, **values):
-        """Return a copy with ``values`` in place, unchecked.
+    def _check_more(self, name):
+        # The solver keeps every other point, so it takes an odd count.
+        if 'ncoord' == name and 0 == int(self.ncoord) % 2:
+            return f"{self.TITLES[name]} must be odd; got {int(self.ncoord)}."
+        return ''
 
-        :raise TypeError: For a name that is not in :attr:`FIELDS`.
-        """
-        return dataclasses.replace(self, **values)
-
-    def check(self):
-        """Return what is wrong, ``{field: message}`` in :attr:`FIELDS`
-        order, or an empty dict for a valid setup.
-
-        Each field is checked against its range, the ends of the tube
-        against the diaphragm at x = 0, and the time step against the
-        Courant limit.
-        """
-        errors = {}
-        for name in self.FIELDS:
-            message = self._check_field(name)
-            if message:
-                errors[name] = message
+    def _check_relations(self, errors):
         # The solver and the exact solution both put the diaphragm at 0.
         for name, side, inside in (('xmin', "left", self.xmin < 0.0),
                                    ('xmax', "right", self.xmax > 0.0)):
@@ -117,31 +78,10 @@ class ShockTubeSetup(object):
                                 f"the diaphragm at x = 0; got "
                                 f"{number_text(getattr(self, name))}.")
         # A limit read off a field out of range would mislead.
-        if not errors.keys() & set(self.FIELDS):
+        if not errors:
             message = self._check_courant()
             if message:
                 errors['time_increment'] = message
-        return {name: errors[name] for name in self.FIELDS
-                if name in errors}
-
-    def _check_field(self, name):
-        """Return what is wrong with one field on its own, or ''."""
-        value = getattr(self, name)
-        title = self.TITLES[name]
-        lo, hi = self.RANGES[name]
-        span = f"{number_text(lo)} to {number_text(hi)}"
-        if isinstance(value, bool) or not isinstance(value, numbers.Real):
-            return f"{title} must be a number in {span}; got {value!r}."
-        if not math.isfinite(value):
-            return f"{title} must be a number in {span}; got {value}."
-        if name in self.INTEGERS and value != int(value):
-            return f"{title} must be a whole number in {span}; got {value:g}."
-        if not lo <= value <= hi:
-            return f"{title} must lie in {span}; got {number_text(value)}."
-        # The solver keeps every other point, so it takes an odd count.
-        if 'ncoord' == name and 0 == int(value) % 2:
-            return f"{title} must be odd; got {int(value)}."
-        return ''
 
     def _check_courant(self):
         """Return why the time step outruns the grid, naming the longest
@@ -212,9 +152,9 @@ class ShockTubeSetup(object):
         :raise ValueError: Naming the first field :meth:`check` finds
             wrong, so no session is built of an invalid setup.
         """
-        errors = self.check()
-        if errors:
-            raise ValueError(next(iter(errors.values())))
+        error = self.first_error()
+        if error:
+            raise ValueError(error)
         return ShockTubeSession(
             rho_left=float(self.rho_left), p_left=float(self.p_left),
             rho_right=float(self.rho_right), p_right=float(self.p_right),

@@ -62,7 +62,7 @@ class NumericsGroup(panel.SetupGroup):
     def __init__(self, parent=None):
         super().__init__("Numerics", parent)
         self._cells = QComboBox()
-        self._cells.addItems(_SETUP.CELL_TYPES)
+        self._cells.addItems(_SETUP.CHOICES['cell_type'])
         self._cells.setToolTip("The cells the mesh is cut into")
         self._cells.currentIndexChanged.connect(self._on_edit)
         self._add_row("cell type", self._cells, self._cells.toolTip())
