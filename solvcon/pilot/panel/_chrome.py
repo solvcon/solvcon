@@ -13,7 +13,6 @@ from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QDockWidget, QHBoxLayout, QLabel,
                                QSizePolicy, QToolButton, QWidget)
 
-from .. import _pilot_core
 from .. import _style
 from .. import base
 from . import _app_widgets
@@ -193,16 +192,13 @@ def set_dock_note(dock, text):
 
 class DockChrome(base.PilotFeature):
     """Dress every dock panel of the main window, now and later, in a
-    :class:`DockTitleBar`, when the pilot draws its own chrome (see
-    ``chrome_enabled()`` of the pilot core)."""
+    :class:`DockTitleBar`."""
 
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)
-        self.enabled = _pilot_core.chrome_enabled()
         self._pending = False
-        if self.enabled:
-            self._mainWindow.installEventFilter(self)
-            self.dress_all()
+        self._mainWindow.installEventFilter(self)
+        self.dress_all()
 
     def populate_menu(self):
         """Nothing goes in the menus."""

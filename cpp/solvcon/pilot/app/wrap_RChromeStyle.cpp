@@ -17,11 +17,6 @@ void wrap_chrome(pybind11::module & mod)
     namespace py = pybind11;
 
     mod.def(
-        "chrome_enabled",
-        &chrome_enabled,
-        "Whether the pilot draws its own chrome: false when the environment "
-        "variable SOLVCON_PILOT_CHROME is \"native\".");
-    mod.def(
         "chrome_metrics",
         []()
         {
