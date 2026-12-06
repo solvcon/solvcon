@@ -132,6 +132,17 @@ class LayerTC(unittest.TestCase):
         self.assertIn("from the user layer", setting.explain(
             "pilot.theme.mode", reg))
 
+    def test_shadowed_write_fires_nothing(self):
+        reg = _reg(_mode())
+        seen = []
+        watch = reg.on_change("pilot.theme.mode", seen.append)
+        reg.set("pilot.theme.mode", "light", layer="session")
+        reg.set("pilot.theme.mode", "dark", layer="user")
+        self.assertEqual(reg["pilot.theme.mode"], "light")
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0]["new"], "light")
+        self.assertTrue(watch.active)
+
     def test_layers_field_limits_writers(self):
         reg = _reg(_flag(layers=["session", "test"]))
         with self.assertRaisesRegex(ValueError, "runtime layer may not"):

@@ -92,6 +92,30 @@ std::string toggle_value_text(ToggleValue const & value)
                       value);
 }
 
+void ToggleWatch::reset()
+{
+    if (m_id == 0)
+    {
+        return;
+    }
+    if (std::shared_ptr<detail::ToggleRegistryObservers> const obs = m_observers.lock())
+    {
+        std::scoped_lock const guard(obs->mutex);
+        auto it = obs->map.find(m_pattern);
+        if (it != obs->map.end())
+        {
+            std::erase_if(it->second, [this](auto const & pr)
+                          { return pr.first == m_id; });
+            if (it->second.empty())
+            {
+                obs->map.erase(it);
+            }
+        }
+    }
+    m_observers.reset();
+    m_id = 0;
+}
+
 static bool is_lower_alpha(char c) { return c >= 'a' && c <= 'z'; }
 static bool is_digit(char c) { return c >= '0' && c <= '9'; }
 
@@ -536,21 +560,21 @@ void ToggleRegistry::warn_locked(std::string const & key, std::string const & so
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) The write path is one sequence of checks.
-void ToggleRegistry::apply_locked(Write const & write, bool lenient)
+std::optional<ToggleChange> ToggleRegistry::apply_locked(Write const & write, bool lenient)
 {
-    auto fail = [&](std::string const & message)
+    auto fail = [&](std::string const & message) -> std::optional<ToggleChange>
     {
         if (!lenient)
         {
             throw std::invalid_argument(std::format("ToggleRegistry: key \"{}\": {}", write.key, message));
         }
         warn_locked(write.key, write.source, message);
+        return std::nullopt;
     };
 
     if (write.layer == ToggleLayer::Default)
     {
-        fail("the default layer is set only by the declaration");
-        return;
+        return fail("the default layer is set only by the declaration");
     }
     std::string const & key = write.key;
     auto const layer = static_cast<size_t>(write.layer);
@@ -560,31 +584,27 @@ void ToggleRegistry::apply_locked(Write const & write, bool lenient)
     {
         if (!valid_key(key))
         {
-            fail("does not match the key grammar");
-            return;
+            return fail("does not match the key grammar");
         }
         // A file may hold keys of other versions; saving keeps them.
         if (write.from_file)
         {
-            return;
+            return std::nullopt;
         }
-        fail("is not declared");
-        return;
+        return fail("is not declared");
     }
 
     Entry & entry = it->second;
     if ((entry.spec.layers & toggle_layer_bit(write.layer)) == 0)
     {
-        fail(std::format("the {} layer may not set this key", toggle_layer_name(write.layer)));
-        return;
+        return fail(std::format("the {} layer may not set this key", toggle_layer_name(write.layer)));
     }
     std::optional<ToggleValue> value = write.value;
     if (value)
     {
         if (std::optional<std::string> const err = coerce(entry.spec, *value, write.from_text))
         {
-            fail(*err);
-            return;
+            return fail(*err);
         }
     }
 
@@ -594,13 +614,32 @@ void ToggleRegistry::apply_locked(Write const & write, bool lenient)
     {
         m_dirty_user.insert(key);
     }
+    ToggleValue const old_value = entry.effective;
     recompute_locked(entry);
+    if (old_value == entry.effective)
+    {
+        return std::nullopt;
+    }
+    return ToggleChange{
+        .key = key,
+        .old_value = old_value,
+        .new_value = entry.effective,
+        .layer = entry.effective_layer,
+        .source = entry.effective_source,
+    };
 }
 
 void ToggleRegistry::submit(Write const & write, bool lenient)
 {
-    std::scoped_lock const guard(m_mutex);
-    apply_locked(write, lenient);
+    std::vector<ToggleChange> changes;
+    {
+        std::scoped_lock const guard(m_mutex);
+        if (std::optional<ToggleChange> change = apply_locked(write, lenient))
+        {
+            changes.push_back(std::move(*change));
+        }
+    }
+    notify(changes);
 }
 
 void ToggleRegistry::set(std::string const & key, ToggleValue const & value, ToggleLayer layer, std::string const & source)
@@ -648,6 +687,59 @@ std::string ToggleRegistry::report() const
         out += std::format("{} = {}  [{}{}{}]\n", key, toggle_value_text(entry.effective), toggle_layer_name(entry.effective_layer), source.empty() ? "" : ": ", source);
     }
     return out;
+}
+
+ToggleWatch ToggleRegistry::on_change(std::string const & pattern, std::function<void(ToggleChange const &)> callback)
+{
+    std::scoped_lock const guard(m_observers->mutex);
+    uint64_t const id = ++m_observers->next_id;
+    m_observers->map[pattern].emplace_back(id, std::make_shared<std::function<void(ToggleChange const &)>>(std::move(callback)));
+    return ToggleWatch(m_observers, pattern, id);
+}
+
+void ToggleRegistry::clear_observers()
+{
+    std::scoped_lock const guard(m_observers->mutex);
+    m_observers->map.clear();
+}
+
+void ToggleRegistry::notify(std::vector<ToggleChange> const & changes) const
+{
+    for (ToggleChange const & change : changes)
+    {
+        std::vector<detail::ToggleRegistryObservers::callback_type> callbacks;
+        {
+            std::scoped_lock const guard(m_observers->mutex);
+            auto collect = [&](std::string const & pattern)
+            {
+                auto const it = m_observers->map.find(pattern);
+                if (it != m_observers->map.end())
+                {
+                    for (auto const & pr : it->second)
+                    {
+                        callbacks.push_back(pr.second);
+                    }
+                }
+            };
+            // Walk the dotted segments, so the cost grows with the key depth.
+            collect("");
+            for (size_t pos = change.key.find('.'); pos != std::string::npos; pos = change.key.find('.', pos + 1))
+            {
+                collect(change.key.substr(0, pos + 1));
+            }
+            collect(change.key);
+        }
+        for (auto const & callback : callbacks)
+        {
+            try
+            {
+                (*callback)(change);
+            }
+            catch (...) // NOLINT(bugprone-empty-catch) A throwing observer must not stop the others.
+            {
+            }
+        }
+    }
 }
 
 std::vector<ToggleWarning> ToggleRegistry::warnings() const

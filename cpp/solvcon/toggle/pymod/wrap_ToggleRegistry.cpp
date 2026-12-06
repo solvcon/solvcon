@@ -6,6 +6,8 @@
 #include <solvcon/toggle/pymod/toggle_pymod.hpp> // Must be the first include.
 #include <solvcon/toggle/registry.hpp>
 
+#include <pybind11/functional.h>
+
 namespace solvcon
 {
 
@@ -134,7 +136,57 @@ pybind11::dict spec_to_dict(ToggleSpec const & spec)
     return out;
 }
 
+pybind11::dict change_to_dict(ToggleChange const & change)
+{
+    pybind11::dict out;
+    out["key"] = change.key;
+    out["old"] = change.old_value;
+    out["new"] = change.new_value;
+    out["layer"] = toggle_layer_name(change.layer);
+    out["source"] = change.source;
+    return out;
+}
+
+// Hold a Python callable that is released under the GIL, since a registry
+// change may drop the last reference from a thread that does not hold it.
+inline std::shared_ptr<pybind11::function> hold_callback(pybind11::function const & f)
+{
+    return {new pybind11::function(f), [](pybind11::function * p)
+            {
+                if (Py_IsInitialized() != 0)
+                {
+                    pybind11::gil_scoped_acquire const acquire;
+                    delete p; // NOLINT(cppcoreguidelines-owning-memory)
+                }
+            }};
+}
+
 } /* end namespace detail */
+
+class SOLVCON_PYTHON_WRAPPER_VISIBILITY WrapToggleWatch
+    : public WrapBase<WrapToggleWatch, ToggleWatch>
+{
+
+public:
+
+    using base_type = WrapBase<WrapToggleWatch, ToggleWatch>;
+    using wrapped_type = typename base_type::wrapped_type;
+
+    friend root_base_type;
+
+protected:
+
+    WrapToggleWatch(pybind11::module & mod, char const * pyname, char const * pydoc)
+        : base_type(mod, pyname, pydoc)
+    {
+        (*this)
+            .def("unsubscribe", &wrapped_type::reset)
+            .def_property_readonly("active", &wrapped_type::active)
+            //
+            ;
+    }
+
+}; /* end class WrapToggleWatch */
 
 class SOLVCON_PYTHON_WRAPPER_VISIBILITY WrapToggleRegistry
     : public WrapBase<WrapToggleRegistry, ToggleRegistry>
@@ -153,6 +205,7 @@ protected:
 
     static pybind11::dict explain(wrapped_type const & self, std::string const & key);
     static pybind11::list warnings(wrapped_type const & self);
+    static ToggleWatch on_change(wrapped_type & self, std::string const & pattern, pybind11::function const & callback);
 
 }; /* end class WrapToggleRegistry */
 
@@ -238,10 +291,12 @@ WrapToggleRegistry::WrapToggleRegistry(pybind11::module & mod, char const * pyna
         //
         ;
 
-    // Provenance and hygiene.
+    // Provenance, observation and hygiene.
     (*this)
         .def("explain", &explain, py::arg("key"))
         .def("report", &wrapped_type::report)
+        .def("on_change", &on_change, py::arg("pattern"), py::arg("callback"))
+        .def("clear_observers", &wrapped_type::clear_observers)
         .def("warnings", &warnings)
         .def("clear_warnings", &wrapped_type::clear_warnings)
         .def("unread_keys", &wrapped_type::unread_keys)
@@ -313,9 +368,46 @@ pybind11::list WrapToggleRegistry::warnings(wrapped_type const & self)
     return out;
 }
 
+ToggleWatch WrapToggleRegistry::on_change(wrapped_type & self, std::string const & pattern, pybind11::function const & callback)
+{
+    namespace py = pybind11;
+    auto holder = detail::hold_callback(callback);
+    // The callback runs on the writer's thread, so it takes the GIL itself and
+    // never lets a Python error escape into the registry.
+    // NOLINTNEXTLINE(bugprone-exception-escape)
+    auto wrapped = [holder](ToggleChange const & change)
+    {
+        try
+        {
+            py::gil_scoped_acquire const acquire;
+            try
+            {
+                (*holder)(detail::change_to_dict(change));
+            }
+            catch (py::error_already_set & e)
+            {
+                e.discard_as_unraisable("solvcon.ToggleRegistry on_change callback");
+            }
+        }
+        // NOLINTNEXTLINE(bugprone-empty-catch)
+        catch (...)
+        {
+        }
+    };
+    return self.on_change(pattern, std::move(wrapped));
+}
+
 void wrap_ToggleRegistry(pybind11::module & mod)
 {
+    namespace py = pybind11;
+
+    WrapToggleWatch::commit(mod, "ToggleWatch", "Subscription to a registry key or prefix; dropping it unsubscribes.");
     WrapToggleRegistry::commit(mod, "ToggleRegistry", "The declared settings registry.");
+
+    // Release the callbacks of the process registry while Python is alive.
+    py::module_::import("atexit").attr("register")(
+        py::cpp_function([]()
+                         { ToggleRegistry::instance().clear_observers(); }));
 }
 
 } /* end namespace python */

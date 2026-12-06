@@ -23,7 +23,9 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -115,6 +117,20 @@ struct ToggleSpec
 }; /* end struct ToggleSpec */
 
 /**
+ * A change delivered to an on_change callback.
+ *
+ * @ingroup group_core
+ */
+struct ToggleChange
+{
+    std::string key;
+    ToggleValue old_value;
+    ToggleValue new_value;
+    ToggleLayer layer = ToggleLayer::Default;
+    std::string source;
+}; /* end struct ToggleChange */
+
+/**
  * Why a setting has the value it has.
  *
  * @ingroup group_core
@@ -128,6 +144,7 @@ struct ToggleExplanation
     ToggleValue default_value;
     std::array<std::optional<ToggleValue>, TOGGLE_LAYER_COUNT> layer_values;
     std::array<std::string, TOGGLE_LAYER_COUNT> layer_sources;
+    /// A user-layer write to a latched key that waits for a restart.
     ToggleSpec spec;
 }; /* end struct ToggleExplanation */
 
@@ -142,6 +159,68 @@ struct ToggleWarning
     std::string source;
     std::string message;
 }; /* end struct ToggleWarning */
+
+namespace detail
+{
+
+struct ToggleRegistryObservers
+{
+    using callback_type = std::shared_ptr<std::function<void(ToggleChange const &)>>;
+    std::mutex mutex;
+    uint64_t next_id = 0;
+    std::map<std::string, std::vector<std::pair<uint64_t, callback_type>>> map;
+}; /* end struct ToggleRegistryObservers */
+
+} /* end namespace detail */
+
+/**
+ * RAII handle for one registry subscription; dropping it unsubscribes.
+ *
+ * @ingroup group_core
+ */
+class ToggleWatch
+{
+
+public:
+
+    ToggleWatch() = default;
+    ToggleWatch(std::shared_ptr<detail::ToggleRegistryObservers> const & observers, std::string pattern, uint64_t id)
+        : m_observers(observers)
+        , m_pattern(std::move(pattern))
+        , m_id(id)
+    {
+    }
+    ToggleWatch(ToggleWatch const &) = delete;
+    ToggleWatch & operator=(ToggleWatch const &) = delete;
+    ToggleWatch(ToggleWatch && other) noexcept { swap(other); }
+    ToggleWatch & operator=(ToggleWatch && other) noexcept
+    {
+        if (this != &other)
+        {
+            reset();
+            swap(other);
+        }
+        return *this;
+    }
+    ~ToggleWatch() { reset(); }
+
+    bool active() const { return !m_observers.expired() && m_id != 0; }
+    void reset();
+
+private:
+
+    void swap(ToggleWatch & other) noexcept
+    {
+        m_observers.swap(other.m_observers);
+        m_pattern.swap(other.m_pattern);
+        std::swap(m_id, other.m_id);
+    }
+
+    std::weak_ptr<detail::ToggleRegistryObservers> m_observers;
+    std::string m_pattern;
+    uint64_t m_id = 0;
+
+}; /* end class ToggleWatch */
 
 /**
  * The declared settings registry.
@@ -204,6 +283,14 @@ public:
     /// Every value that differs from its default, with the layer that set it.
     std::string report() const;
 
+    /**
+     * Subscribe to a key or to a namespace prefix ending in ".". An empty
+     * pattern watches every key. Callbacks run on the writer's thread after
+     * the lock is released.
+     */
+    [[nodiscard]] ToggleWatch on_change(std::string const & pattern, std::function<void(ToggleChange const &)> callback);
+    void clear_observers();
+
     std::vector<ToggleWarning> warnings() const;
     void clear_warnings();
 
@@ -229,6 +316,34 @@ public:
     void save_user_file(std::string const & path);
     void save_user_file() { save_user_file(m_user_file.empty() ? default_user_file() : m_user_file); }
     std::string const & user_file() const { return m_user_file; }
+
+    /// Hold the lock while reading several keys, for a consistent snapshot.
+    class SnapshotReader
+    {
+
+    public:
+
+        explicit SnapshotReader(ToggleRegistry const & registry)
+            : m_registry(&registry)
+            , m_guard(registry.m_mutex)
+        {
+        }
+
+        template <typename T>
+        T get(std::string const & key) const
+        {
+            return std::get<T>(m_registry->get_locked(key));
+        }
+        int64_t choice_index(std::string const & key) const { return m_registry->choice_index_locked(key); }
+
+    private:
+
+        ToggleRegistry const * m_registry;
+        std::unique_lock<std::mutex> m_guard;
+
+    }; /* end class SnapshotReader */
+
+    SnapshotReader snapshot() const { return SnapshotReader(*this); }
 
     /// The current format number of the settings file.
     static constexpr int64_t FILE_FORMAT = 1;
@@ -268,13 +383,14 @@ private:
     // Convert and validate a value against a declaration, or return an error message.
     static std::optional<std::string> coerce(ToggleSpec const & spec, ToggleValue & value, bool from_text);
 
-    // Apply one write under the lock. A lenient write records a warning
-    // instead of raising.
-    void apply_locked(Write const & write, bool lenient);
+    // Apply one write under the lock. Returns the change to fire, if any. A
+    // lenient write records a warning instead of raising.
+    std::optional<ToggleChange> apply_locked(Write const & write, bool lenient);
     static void recompute_locked(Entry & entry);
     void warn_locked(std::string const & key, std::string const & source, std::string const & message);
 
     void submit(Write const & write, bool lenient);
+    void notify(std::vector<ToggleChange> const & changes) const;
 
     mutable std::mutex m_mutex;
     std::map<std::string, Entry> m_entries;
@@ -284,6 +400,8 @@ private:
     bool m_user_file_loaded = false;
     bool m_user_file_readonly = false;
     std::string m_user_file;
+
+    std::shared_ptr<detail::ToggleRegistryObservers> m_observers = std::make_shared<detail::ToggleRegistryObservers>();
 
 }; /* end class ToggleRegistry */
 
