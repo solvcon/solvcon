@@ -10,6 +10,7 @@ Graphical-user interface code
 
 
 from ... import apputil
+from ... import setting
 from .. import _pilot_core as _pcore
 
 if _pcore.enable:
@@ -182,6 +183,10 @@ class _Controller(metaclass=_Singleton):
 
     def launch(self, name="pilot", size=(1000, 600)):
         self.build(name=name, size=size)
+        # Every startup declaration is in, so a --set key still pending
+        # is a typo the user must hear about.
+        for line in setting.settle():
+            _gui_common.write_message(line)
         self._rmgr.show()
         with _gui_common.interrupt_exits():
             return self._rmgr.exec()
