@@ -79,7 +79,17 @@ def pytest_configure(config):
     _saved_config_home = os.environ.get("SOLVCON_CONFIG_HOME")
     _config_home = tempfile.mkdtemp(prefix="solvcon-test-config-")
     os.environ["SOLVCON_CONFIG_HOME"] = _config_home
+    _redirect_settings()
     _reset_theme()
+
+
+def _redirect_settings():
+    """Point the settings registry at the scratch directory too."""
+    # A running pilot loaded the user's settings file before pytest started,
+    # and every save would write that file.
+    from solvcon import core
+    core.ToggleRegistry.instance.load_user_file(
+        os.path.join(_config_home, "settings.json"))
 
 
 def _reset_theme():

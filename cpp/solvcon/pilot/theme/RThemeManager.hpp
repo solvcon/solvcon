@@ -21,6 +21,7 @@
 
 #include <solvcon/pilot/theme/theme.hpp>
 #include <solvcon/pilot/theme/RThemeBackend.hpp>
+#include <solvcon/toggle/registry.hpp>
 
 #include <QColor>
 #include <QObject>
@@ -148,11 +149,19 @@ private:
     /// curated look and cleared under the system look, which stays native.
     QString supplementalStyleSheet(QPalette const & pal) const;
 
-    /// Read the persisted mode and look, if any, into the current state.
+    /// Declare the theme settings, migrate pilot.ini once, and read the mode
+    /// and look from the registry.
     void restorePersisted();
 
-    /// Write the current mode and look so the next session starts on them.
-    void persist();
+    /// Save a choice in the user layer of the registry and its file.
+    static void persist(char const * key, std::string const & id);
+
+    /// Take the effective mode and look from the registry, which a session
+    /// override may hold away from the user's choice.
+    void readEffective();
+
+    /// Follow a change made outside the manager, such as by the agent.
+    void onRegistryChanged();
 
     ThemeMode m_mode = ThemeMode::System;
 
@@ -178,12 +187,8 @@ private:
     /// The application stylesheet last handed out, empty under the system look.
     QString m_style_sheet;
 
-    /**
-     * The mode and look last written to the store. Absent until the first
-     * write, so a session that never leaves the defaults still records them.
-     */
-    std::optional<ThemeMode> m_persisted_mode;
-    std::optional<ThemeLook> m_persisted_look;
+    /// Subscription to the pilot.theme. keys of the registry.
+    ToggleWatch m_watch;
 }; /* end class RThemeManager */
 
 } /* end namespace solvcon */

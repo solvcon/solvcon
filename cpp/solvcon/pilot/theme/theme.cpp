@@ -4,6 +4,7 @@
  */
 
 #include <solvcon/pilot/theme/theme.hpp>
+#include <solvcon/toggle/registry.hpp>
 
 #include <cctype>
 #include <cstring>
@@ -416,6 +417,32 @@ char const * themeLookId(ThemeLook look)
 char const * themeLookLabel(ThemeLook look)
 {
     return look == ThemeLook::System ? "System colors" : "Curated colors";
+}
+
+void declareThemeSettings(ToggleRegistry & registry)
+{
+    // The choice names follow the enumerator order, so a choice index is the
+    // enumerator value.
+    registry.declare(ToggleSpec{
+        .key = "pilot.theme.mode",
+        .type = ToggleType::Choice,
+        .default_value = std::string("system"),
+        .doc = "Color scheme of the pilot: follow the system, light, or dark.",
+        .owner = "pilot.theme",
+        .category = ToggleCategory::Preference,
+        .choices = {"system", "light", "dark"},
+        .gui_only = true,
+    });
+    registry.declare(ToggleSpec{
+        .key = "pilot.theme.look",
+        .type = ToggleType::Choice,
+        .default_value = std::string("curated"),
+        .doc = "Where the pilot colors come from: the platform or the curated tables.",
+        .owner = "pilot.theme",
+        .category = ToggleCategory::Preference,
+        .choices = {"system", "curated"},
+        .gui_only = true,
+    });
 }
 
 ThemeLook themeLookFromId(char const * id)

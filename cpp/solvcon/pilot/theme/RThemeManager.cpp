@@ -10,6 +10,8 @@
 
 #include <QApplication>
 #include <QColor>
+#include <QFileInfo>
+#include <QMetaObject>
 #include <QGuiApplication>
 #include <QSettings>
 #include <QStyle>
@@ -110,8 +112,8 @@ void RThemeManager::setWindow(QWidget * window)
 
 void RThemeManager::setMode(ThemeMode mode)
 {
-    m_mode = mode;
-    persist();
+    persist("pilot.theme.mode", themeModeId(mode));
+    readEffective();
     syncOsColorScheme();
     apply();
 }
@@ -123,8 +125,8 @@ void RThemeManager::setModeById(std::string const & id)
 
 void RThemeManager::setLook(ThemeLook look)
 {
-    m_look = look;
-    persist();
+    persist("pilot.theme.look", themeLookId(look));
+    readEffective();
     apply();
 }
 
@@ -270,29 +272,95 @@ QString RThemeManager::supplementalStyleSheet(QPalette const & pal) const
         .arg(border.name(), focus.name());
 }
 
-void RThemeManager::restorePersisted()
+// Move the theme out of pilot.ini the first time a session finds it there,
+// unless settings.json already holds a choice.
+static void migrateIniTheme(ToggleRegistry & reg)
 {
-    QSettings settings(configPath(QStringLiteral("pilot.ini")), QSettings::IniFormat);
-    m_mode = themeModeFromId(
-        settings.value(QStringLiteral("theme/mode")).toString().toUtf8().constData());
-    m_look = themeLookFromId(
-        settings.value(QStringLiteral("theme/look")).toString().toUtf8().constData());
-}
-
-void RThemeManager::persist()
-{
-    // The store is only read when a session starts, so a write that repeats
-    // what was already written buys nothing and touches the disk.
-    if (m_persisted_mode == m_mode && m_persisted_look == m_look)
+    QString const path = configPath(QStringLiteral("pilot.ini"));
+    if (!QFileInfo::exists(path))
     {
         return;
     }
+    auto const user = static_cast<size_t>(ToggleLayer::User);
+    bool const has_choice = reg.explain("pilot.theme.mode").layer_values[user].has_value() || reg.explain("pilot.theme.look").layer_values[user].has_value();
+    QSettings ini(path, QSettings::IniFormat);
+    if (!has_choice)
+    {
+        std::string const source = path.toStdString();
+        QString const mode = ini.value(QStringLiteral("theme/mode")).toString();
+        QString const look = ini.value(QStringLiteral("theme/look")).toString();
+        if (!mode.isEmpty())
+        {
+            reg.set("pilot.theme.mode", std::string(themeModeId(themeModeFromId(mode.toUtf8().constData()))), ToggleLayer::User, source);
+        }
+        if (!look.isEmpty())
+        {
+            reg.set("pilot.theme.look", std::string(themeLookId(themeLookFromId(look.toUtf8().constData()))), ToggleLayer::User, source);
+        }
+        try
+        {
+            reg.save_user_file();
+        }
+        catch (std::exception const &)
+        {
+            return;
+        }
+    }
+    ini.remove(QStringLiteral("theme"));
+}
 
-    QSettings settings(configPath(QStringLiteral("pilot.ini")), QSettings::IniFormat);
-    settings.setValue(QStringLiteral("theme/mode"), QString::fromStdString(modeId()));
-    settings.setValue(QStringLiteral("theme/look"), QString::fromStdString(lookId()));
-    m_persisted_mode = m_mode;
-    m_persisted_look = m_look;
+void RThemeManager::restorePersisted()
+{
+    ToggleRegistry & reg = ToggleRegistry::instance();
+    declareThemeSettings(reg);
+    reg.ensure_user_file_loaded();
+    migrateIniTheme(reg);
+    readEffective();
+    // The callback may run on any writer's thread, so hop to the UI thread.
+    m_watch = reg.on_change("pilot.theme.", [this](ToggleChange const &)
+                            { QMetaObject::invokeMethod(this, [this]()
+                                                        { onRegistryChanged(); },
+                                                        Qt::QueuedConnection); });
+}
+
+void RThemeManager::readEffective()
+{
+    ToggleRegistry const & reg = ToggleRegistry::instance();
+    m_mode = themeModeFromId(reg.get_as<std::string>("pilot.theme.mode").c_str());
+    m_look = themeLookFromId(reg.get_as<std::string>("pilot.theme.look").c_str());
+}
+
+void RThemeManager::onRegistryChanged()
+{
+    ThemeMode const mode = m_mode;
+    ThemeLook const look = m_look;
+    readEffective();
+    if (mode != m_mode || look != m_look)
+    {
+        syncOsColorScheme();
+        apply();
+    }
+}
+
+void RThemeManager::persist(char const * key, std::string const & id)
+{
+    ToggleRegistry & reg = ToggleRegistry::instance();
+    // The file is only read when a session starts, so a write that repeats the
+    // saved choice buys nothing and touches the disk.
+    ToggleExplanation const ex = reg.explain(key);
+    std::optional<ToggleValue> const & saved = ex.layer_values[static_cast<size_t>(ToggleLayer::User)];
+    if (saved && *saved == ToggleValue(id))
+    {
+        return;
+    }
+    reg.set(key, id, ToggleLayer::User, "pilot");
+    try
+    {
+        reg.save_user_file();
+    }
+    catch (std::exception const &) // NOLINT(bugprone-empty-catch) A read-only file keeps the choice for this session.
+    {
+    }
 }
 
 } /* end namespace solvcon */
