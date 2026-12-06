@@ -19,6 +19,7 @@ session, runtime, test), and :func:`explain` tells which layer set a value::
 
 
 import json
+import os
 
 from . import core
 
@@ -33,6 +34,9 @@ __all__ = [
     'registry',
     'declare',
     'ns',
+    'consume_set_arguments',
+    'apply_session',
+    'settle',
     'explain',
     'report',
     'run_record',
@@ -171,6 +175,61 @@ class _Namespace(object):
 def ns(prefix, reg=None):
     """Return an attribute view of the keys under ``prefix``."""
     return _Namespace(registry() if reg is None else reg, prefix)
+
+
+def consume_set_arguments(argv):
+    """Split ``--set key=value`` (or ``--set=key=value``) out of ``argv``.
+
+    :return: The remaining arguments and the ``key=value`` texts, in order.
+    """
+    rest, sets = [], []
+    it = iter(argv)
+    for arg in it:
+        if arg == '--set':
+            try:
+                sets.append(next(it))
+            except StopIteration:
+                raise ValueError("--set expects key=value") from None
+        elif arg.startswith('--set='):
+            sets.append(arg[len('--set='):])
+        else:
+            rest.append(arg)
+    return rest, sets
+
+
+def apply_session(argv=None, environ=None, reg=None):
+    """Apply ``SOLVCON_SETTINGS`` and then the ``--set`` arguments to the
+    session layer, so an argument wins over the environment.
+
+    :return: ``argv`` without the ``--set`` arguments.
+    """
+    reg = registry() if reg is None else reg
+    environ = os.environ if environ is None else environ
+    text = environ.get('SOLVCON_SETTINGS', '')
+    if text:
+        reg.apply_session_json(text)
+    rest, sets = consume_set_arguments([] if argv is None else argv)
+    reg.apply_set_arguments(sets)
+    return rest
+
+
+def settle(reg=None):
+    """End startup: settle the registry and return what the user must hear,
+    one line per rejected value and per value that matches no setting.
+
+    The warnings are cleared once read, so each is told once.
+    """
+    reg = registry() if reg is None else reg
+    lines = []
+    for warning in reg.warnings():
+        where = f" ({warning['source']})" if warning['source'] else ""
+        key = warning['key'] or "settings"
+        lines.append(f"{key}{where}: {warning['message']}")
+    reg.clear_warnings()
+    for key in reg.settle():
+        lines.append(f"{key}: matches no declared setting; the value is "
+                     f"ignored")
+    return lines
 
 
 def explain(key, reg=None):

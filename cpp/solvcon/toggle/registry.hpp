@@ -323,7 +323,8 @@ public:
 
     /**
      * Declare a setting. A second declaration with the same type and default
-     * is idempotent; any other difference is an error.
+     * is idempotent; any other difference is an error. Pending values for the
+     * key are validated and applied.
      */
     void declare(ToggleSpec spec);
 
@@ -346,7 +347,8 @@ public:
      * Set a value in a layer.
      *
      * The value is validated against the declaration and an invalid value
-     * raises, and so does a write to an undeclared key.
+     * raises. A write to an undeclared key is held as pending until the key
+     * is declared, or raises once the registry has settled.
      */
     void set(std::string const & key, ToggleValue const & value, ToggleLayer layer = ToggleLayer::Runtime, std::string const & source = "");
     /// A string literal is a string, not the bool it would otherwise convert to.
@@ -359,6 +361,11 @@ public:
     /// Clear a layer's value; the next lower layer takes over.
     void unset(std::string const & key, ToggleLayer layer = ToggleLayer::Runtime);
 
+    /// Apply "key=value" arguments to the session layer, split at the first "=".
+    void apply_set_arguments(std::vector<std::string> const & arguments);
+    /// Apply a JSON object of values to the session layer.
+    void apply_session_json(std::string const & text, std::string const & source = "SOLVCON_SETTINGS");
+
     ToggleExplanation explain(std::string const & key) const;
     /// Every value that differs from its default, with the layer that set it.
     std::string report() const;
@@ -370,6 +377,14 @@ public:
      */
     [[nodiscard]] ToggleWatch on_change(std::string const & pattern, std::function<void(ToggleChange const &)> callback);
     void clear_observers();
+
+    /**
+     * Report the keys still pending. In strict mode a pending key is an error.
+     * After settling, a write to an undeclared key raises.
+     */
+    std::vector<std::string> settle(bool strict = false);
+    bool settled() const;
+    std::vector<std::string> pending_keys() const;
 
     std::vector<ToggleWarning> warnings() const;
     void clear_warnings();
@@ -445,6 +460,13 @@ private:
         bool restart_pending = false;
     }; /* end struct Entry */
 
+    struct PendingValue
+    {
+        ToggleValue value;
+        bool from_text = false;
+        std::string source;
+    }; /* end struct PendingValue */
+
     struct Write
     {
         std::string key;
@@ -480,9 +502,11 @@ private:
     mutable std::mutex m_mutex;
     std::map<std::string, Entry> m_entries;
     std::deque<std::atomic<uint64_t>> m_registers;
+    std::map<std::string, std::array<std::optional<PendingValue>, TOGGLE_LAYER_COUNT>> m_pending;
     std::vector<ToggleWarning> m_warnings;
     // User-layer keys this process changed, for the merge on save.
     std::set<std::string> m_dirty_user;
+    bool m_settled = false;
     bool m_user_file_loaded = false;
     bool m_user_file_readonly = false;
     std::string m_user_file;

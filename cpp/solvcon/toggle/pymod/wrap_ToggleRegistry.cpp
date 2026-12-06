@@ -298,6 +298,8 @@ WrapToggleRegistry::WrapToggleRegistry(pybind11::module & mod, char const * pyna
             },
             py::arg("key"),
             py::arg("layer") = "runtime")
+        .def("apply_set_arguments", &wrapped_type::apply_set_arguments, py::arg("arguments"), py::call_guard<py::gil_scoped_release>())
+        .def("apply_session_json", &wrapped_type::apply_session_json, py::arg("text"), py::arg("source") = "SOLVCON_SETTINGS", py::call_guard<py::gil_scoped_release>())
         //
         ;
 
@@ -307,6 +309,9 @@ WrapToggleRegistry::WrapToggleRegistry(pybind11::module & mod, char const * pyna
         .def("report", &wrapped_type::report)
         .def("on_change", &on_change, py::arg("pattern"), py::arg("callback"))
         .def("clear_observers", &wrapped_type::clear_observers)
+        .def("settle", &wrapped_type::settle, py::arg("strict") = false)
+        .def_property_readonly("settled", &wrapped_type::settled)
+        .def("pending_keys", &wrapped_type::pending_keys)
         .def("warnings", &warnings)
         .def("clear_warnings", &wrapped_type::clear_warnings)
         .def("unread_keys", &wrapped_type::unread_keys)
