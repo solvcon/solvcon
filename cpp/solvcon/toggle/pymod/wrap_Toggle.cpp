@@ -753,7 +753,9 @@ void wrap_Toggle(pybind11::module & mod)
     py::enum_<ToggleCategory>(mod, "ToggleCategory")
         .value("Release", ToggleCategory::Release)
         .value("Ops", ToggleCategory::Ops)
-        .value("Experiment", ToggleCategory::Experiment);
+        .value("Experiment", ToggleCategory::Experiment)
+        .value("Preference", ToggleCategory::Preference)
+        .value("Debug", ToggleCategory::Debug);
 
     // Release every change callback held by the global store at interpreter
     // shutdown, while Python is still alive, so a callback holding a Python
