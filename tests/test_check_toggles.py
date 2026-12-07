@@ -10,6 +10,10 @@ import unittest
 
 _PATH = (pathlib.Path(__file__).resolve().parents[1] / 'contrib' / 'lint'
          / 'check_toggles.py')
+if not _PATH.exists():
+    # An installed package is tested outside the source tree, where the lint
+    # script does not exist.
+    raise unittest.SkipTest(f'{_PATH} is only in the source tree')
 _spec = importlib.util.spec_from_file_location('check_toggles', _PATH)
 check_toggles = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(check_toggles)
