@@ -56,6 +56,8 @@ list_of_inout = [
     'Plot3d',
 ]
 
+list_of_serialization = ['XmlDocument', 'XmlElement', 'XmlParseError']
+
 # math directory symbols
 list_of_math = [
     'complex64',
@@ -185,6 +187,7 @@ list_of_oasis = [
 __all__ = (  # noqa: F822
     list_of_buffer +
     list_of_inout +
+    list_of_serialization +
     list_of_math +
     list_of_mesh +
     list_of_multidim +
@@ -212,6 +215,7 @@ def _load(symbol_list):
 
 _load(list_of_buffer)
 _load(list_of_inout)
+_load(list_of_serialization)
 _load(list_of_math)
 _load(list_of_mesh)
 _load(list_of_multidim)

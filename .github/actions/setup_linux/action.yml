@@ -97,6 +97,10 @@ runs:
         # fi
         echo "::endgroup::"
 
+    - name: install Expat headers
+      shell: bash
+      run: sudo contrib/ci/retry-apt-get.sh -qy install libexpat1-dev
+
     - name: Install clang-tidy for lint
       if: ${{ inputs.workflow == 'lint' }}
       shell: bash

@@ -15,6 +15,7 @@
 #include <iomanip>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
@@ -27,7 +28,7 @@ namespace solvcon
 {
 
 /**
- * Abstract interface for objects that serialize to and from JSON.
+ * Abstract serialization interface with JSON operations and optional XML operations.
  *
  * @ingroup group_core
  */
@@ -39,7 +40,8 @@ public:
     virtual void from_json(const std::string & json) = 0;
     virtual ~SerializableItem() = default;
 
-    // TODO: Add more serialization methods, e.g., to/from binary, to/from YAML.
+    virtual std::string to_xml() const { throw std::logic_error("XML serialization is unsupported for this item"); }
+    virtual void from_xml(std::string const &) { throw std::logic_error("XML deserialization is unsupported for this item"); }
 }; /* end class SerializableItem */
 
 namespace detail

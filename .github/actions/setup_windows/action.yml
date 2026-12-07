@@ -122,6 +122,12 @@ runs:
         key: vcpkg-${{ runner.os }}-openblas-lapack
         restore-keys: vcpkg-${{ runner.os }}-
 
+    - name: install Expat
+      shell: pwsh
+      run: |
+        vcpkg install expat:x64-windows-static-md
+        "expat_DIR=C:\vcpkg\installed\x64-windows-static-md\share\expat" >> $env:GITHUB_ENV
+
     - name: install Intel MKL (vendor BLAS/LAPACK)
       if: ${{ inputs.workflow == 'build' }}
       shell: pwsh

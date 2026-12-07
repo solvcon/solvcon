@@ -133,6 +133,7 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "${SOLVCON_FLOAT16_COMPILE_OPTIONS}"
 )
 
+target_link_libraries(solvcon_primary PRIVATE EXPAT::EXPAT)
 set(SOLVCON_LIBRARIES solvcon_primary)
 
 if (BUILD_CUDA)

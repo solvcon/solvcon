@@ -35,7 +35,7 @@
 #       build section.
 #   .\build-scdv-windows.ps1 -Skip PKG[,PKG...]
 #       Skip a package within whatever sections are otherwise selected.  PKG
-#       can be one of: zlib openssl sqlite openblas mkl python pybind11 cython
+#       can be one of: zlib expat openssl sqlite openblas mkl python pybind11 cython
 #       numpy scipy qt pyside6.  Accepts a comma-separated list and may be
 #       repeated.
 #   .\build-scdv-windows.ps1 -NoConfirm
@@ -132,7 +132,7 @@ function Get-EnvOrDefault {
 }
 
 $KnownPkgs = @(
-    'zlib', 'openssl', 'sqlite', 'openblas', 'mkl', 'python', 'pybind11',
+    'zlib', 'expat', 'openssl', 'sqlite', 'openblas', 'mkl', 'python', 'pybind11',
     'cython', 'numpy', 'scipy', 'qt', 'pyside6'
 )
 
@@ -843,6 +843,31 @@ function Build-Zlib {
     }
 }
 
+function Build-Expat {
+    if (Test-Skip 'expat') { Write-Host 'skip: expat'; return }
+    $ver = '2.11.0'; $full = "expat-$ver"; $fn = "$full.tar.gz"
+    Get-Download $fn `
+        "https://github.com/libexpat/libexpat/releases/download/R_2_11_0/$fn" `
+        'b3e3fcbb629e4d357a9cc0af5b146b85959bcf1cefe87e529d2c0a9234be737f'
+    Expand-Source $fn $full
+    $src = Join-Path $ScdvSrcDir $full
+    $bld = Join-Path $src 'build'
+    New-Item -ItemType Directory -Force -Path $bld | Out-Null
+    Push-Location $bld
+    try {
+        Invoke-Logged 'cmake.log' {
+            cmake -G Ninja -DCMAKE_BUILD_TYPE=Release `
+                "-DCMAKE_INSTALL_PREFIX=$ScdvUsrDir" -DEXPAT_SHARED_LIBS=OFF `
+                -DEXPAT_BUILD_TOOLS=OFF -DEXPAT_BUILD_TESTS=OFF `
+                -DEXPAT_BUILD_EXAMPLES=OFF -DEXPAT_BUILD_DOCS=OFF ..
+        }
+        Invoke-Logged 'build.log' { cmake --build . --parallel }
+        Invoke-Logged 'install.log' { cmake --install . }
+    } finally {
+        Pop-Location
+    }
+}
+
 function Build-Openssl {
     if (Test-Skip 'openssl') { Write-Host 'skip: openssl'; return }
     # openssl has no CMake build; its perl Configure emits an nmake makefile.
@@ -1392,6 +1417,7 @@ try {
     # Base section.
     if ($BuildAll -eq '1' -or $BuildBase -eq '1') {
         Invoke-Timed { Build-Zlib } 'zlib'
+        Invoke-Timed { Build-Expat } 'expat'
         Invoke-Timed { Build-Openssl } 'openssl'
         Invoke-Timed { Build-Sqlite } 'sqlite'
         # OpenBLAS is a self-contained prebuilt download and belongs here.  The

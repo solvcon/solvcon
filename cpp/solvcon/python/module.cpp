@@ -11,6 +11,7 @@
 #include <solvcon/onedim/pymod/onedim_pymod.hpp>
 #include <solvcon/multidim/pymod/multidim_pymod.hpp>
 #include <solvcon/python/module.hpp>
+#include <solvcon/serialization/pymod/serialization_pymod.hpp>
 #include <solvcon/spacetime/pymod/spacetime_pymod.hpp>
 #include <solvcon/profiling/pymod/profiling_pymod.hpp>
 #include <solvcon/toggle/pymod/toggle_pymod.hpp>
@@ -40,6 +41,7 @@ void initialize(pybind11::module_ mod)
     initialize_mesh(mod);
     initialize_multidim(mod);
     initialize_inout(mod);
+    initialize_serialization(mod);
     initialize_math(mod);
     initialize_linalg(mod);
     pybind11::module_ spacetime_mod = mod.def_submodule("spacetime", "spacetime");

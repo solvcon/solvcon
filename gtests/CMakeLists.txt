@@ -113,6 +113,7 @@ set_source_files_properties(
 
 target_link_libraries(
     test_nopython
+    EXPAT::EXPAT
     GTest::gtest_main
     GTest::gmock_main
     ${APPLE_FWK_ACCELERATE}

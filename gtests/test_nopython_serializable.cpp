@@ -5,6 +5,7 @@
 #endif
 
 #include <solvcon/serialization/SerializableItem.hpp>
+#include <solvcon/serialization/XmlDocument.hpp>
 namespace solvcon
 {
 
@@ -539,6 +540,78 @@ TEST(Json, round_trip_string_with_comma)
     EXPECT_EQ(restored.phone_numbers[0], "1,2");
     EXPECT_EQ(restored.phone_numbers[1], "3");
     EXPECT_EQ(restored.zip_codes.size(), 0);
+}
+
+TEST(SerializableItem, OptionalXmlOperations)
+{
+    detail::Pet pet;
+    SerializableItem & item = pet;
+    EXPECT_THROW(item.to_xml(), std::logic_error);
+    EXPECT_THROW(item.from_xml("<pet/>"), std::logic_error);
+}
+
+TEST(SerializableItem, XmlDocumentRoundTrip)
+{
+    XmlDocument doc;
+    SerializableItem & item = doc;
+    item.from_xml(R"(<road><laneSection s="0"/><laneSection s="8"/></road>)");
+    doc.root()->children()[1]->m_attributes["s"] = "12";
+    item.from_xml(item.to_xml());
+    ASSERT_EQ(2, doc.root()->children().size());
+    EXPECT_EQ("0", doc.root()->children()[0]->m_attributes.at("s"));
+    EXPECT_EQ("12", doc.root()->children()[1]->m_attributes.at("s"));
+    EXPECT_THROW(item.from_xml("<road>"), XmlParseError);
+    EXPECT_EQ("road", doc.root()->m_tag);
+}
+
+TEST(SerializableItem, XmlPreservesExpandedNamesAndMixedText)
+{
+    XmlDocument doc;
+    doc.from_xml(R"(<p xmlns:x="urn:rail">A<x:b x:id="1"/>B<b/>C</p>)");
+    doc.root()->children()[0]->m_attributes["label"] = "rail & street";
+    doc.from_xml(doc.to_xml());
+    auto const & children = doc.root()->children();
+    ASSERT_EQ(2, children.size());
+    EXPECT_EQ("A", doc.root()->m_text);
+    EXPECT_EQ("{urn:rail}b", children[0]->m_tag);
+    EXPECT_EQ("1", children[0]->m_attributes.at("{urn:rail}id"));
+    EXPECT_EQ("rail & street", children[0]->m_attributes.at("label"));
+    EXPECT_EQ("B", children[0]->m_tail);
+    EXPECT_EQ("b", children[1]->m_tag);
+    EXPECT_EQ("C", children[1]->m_tail);
+}
+
+TEST(SerializableItem, XmlParseErrorPosition)
+{
+    XmlDocument doc;
+    try
+    {
+        doc.from_xml("<r>\n</wrong>");
+        FAIL() << "mismatched end tag was accepted";
+    }
+    catch (XmlParseError const & error)
+    {
+        EXPECT_EQ(2, error.m_line);
+        EXPECT_EQ(2, error.m_column);
+    }
+}
+
+TEST(SerializableItem, XmlRejectsExternalDtd)
+{
+    XmlDocument doc;
+    EXPECT_THROW(doc.from_xml(R"(<!DOCTYPE r SYSTEM "map.dtd"><r name="&station;"/>)"), XmlParseError);
+    doc.from_xml(R"(<!DOCTYPE r [<!ENTITY station "Ueno">]><r name="&station;"/>)");
+    EXPECT_EQ("Ueno", doc.root()->m_attributes.at("name"));
+}
+
+TEST(SerializableItem, XmlDeepDocument)
+{
+    XmlDocument doc;
+    std::string data;
+    for (size_t i = 0; i < 12000; ++i) { data += "<x>"; }
+    for (size_t i = 0; i < 12000; ++i) { data += "</x>"; }
+    doc.from_xml(data);
+    EXPECT_EQ(data, doc.to_xml());
 }
 
 } /* end namespace solvcon */

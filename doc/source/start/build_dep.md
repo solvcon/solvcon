@@ -13,6 +13,10 @@ auto-detected from `uname -s` (Ubuntu 22.04, 24.04 or 26.04, or macOS 26);
 set `SCDV_OS` to force it. Windows uses the separate
 `windows/build-scdv-windows.ps1`.
 
+The C++ XML reader requires Expat. Ubuntu supplies the headers in
+`libexpat1-dev`, and macOS supplies them in the SDK. On Windows, the
+scdv base section builds Expat into the same prefix as the other libraries.
+
 The build is organized into four sections: `BASE`, `PYTHON`, `NUMPY`, and `QT`
 with the corresponding environment variables `SCDVBUILD_BASE`,
 `SCDVBUILD_PYTHON`, `SCDVBUILD_NUMPY`, and `SCDVBUILD_QT`. If none is set, the

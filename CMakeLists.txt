@@ -471,6 +471,12 @@ else()
     endif()
 endif()
 
+find_package(expat CONFIG QUIET)
+if(TARGET expat::expat)
+    add_library(EXPAT::EXPAT ALIAS expat::expat)
+else()
+    find_package(EXPAT REQUIRED)
+endif()
 add_subdirectory(cpp/solvcon)
 
 include(GNUInstallDirs)
