@@ -41,8 +41,8 @@ class CurveSampler:
             raise ValueError("npoint must be at least 1")
 
         self.points = self.curve.calc_points(npoint)
-        self.points.x.ndarray[:] = self.points.x.ndarray * fac + off_x
-        self.points.y.ndarray[:] = self.points.y.ndarray * fac + off_y
+        self.points.x.imul(fac).iadd(off_x)
+        self.points.y.imul(fac).iadd(off_y)
 
     def draw_cbc(self, spacing=0.01):
         """

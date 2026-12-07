@@ -92,7 +92,7 @@ class DataFrame(object):
     def from_columns(cls, index, **columns):
         """Construct a data frame from existing array columns."""
         index = cls._normalize_array('index', index)
-        if index.ndarray.dtype != np.dtype('uint64'):
+        if not isinstance(index, sc.SimpleArrayUint64):
             raise TypeError("index must have dtype uint64")
 
         ret = cls._from_parts(index, 'Index')
@@ -209,7 +209,7 @@ class DataFrame(object):
         """
         self._require_index()
         times = self._normalize_array('times', times)
-        if times.ndarray.dtype != np.dtype('uint64'):
+        if not isinstance(times, sc.SimpleArrayUint64):
             raise TypeError("times must have dtype uint64")
         values = self._normalize_array(
             'values', values, times.shape[0], 'times')

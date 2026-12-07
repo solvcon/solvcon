@@ -233,7 +233,7 @@ class ObliqueShock(object):
         # The mesher attached one named group per domain edge; read the
         # face lists back from the mesh instead of re-classifying.
         left, top, bottom, right = (
-            self.mesh.bc(name).facn.ndarray[:, 0].tolist()
+            self.mesh.bc(name).facn[:, 0].tolist()
             for name in self.mesher.BOUNDARY_NAMES)
         svr.add_inlet(left, value=[self.density, self.velocity, 0.0,
                                    self.pressure, self.gamma])
