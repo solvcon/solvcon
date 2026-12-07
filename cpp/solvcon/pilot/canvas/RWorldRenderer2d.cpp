@@ -394,9 +394,9 @@ QStringList advanced_shape_label(WorldFp64 const & world, int32_t id)
     case ShapeType::CIRCLE:
     {
         auto const bb = world.shape_bbox(id);
-        double const cx = 0.5 * (bb[0] + bb[2]);
-        double const cy = 0.5 * (bb[1] + bb[3]);
-        double const r = 0.5 * (bb[2] - bb[0]);
+        double const cx = 0.5 * (bb.min_x() + bb.max_x());
+        double const cy = 0.5 * (bb.min_y() + bb.max_y());
+        double const r = 0.5 * (bb.max_x() - bb.min_x());
         lines << QStringLiteral("c=%1").arg(format_point(cx, cy));
         lines << QStringLiteral("r=%1").arg(format_measure(r));
         break;
@@ -606,10 +606,7 @@ QPointF place_label_block(
 
 QPointF RWorldRenderer2d::map(double world_x, double world_y) const
 {
-    double screen_x = 0.0;
-    double screen_y = 0.0;
-    m_view.screen_from_world(world_x, world_y, screen_x, screen_y);
-    return QPointF(screen_x, screen_y);
+    return m_view.screen_from_world(Point3dFp64(world_x, world_y)).asQPointF();
 }
 
 void RWorldRenderer2d::paint(QPainter & painter) const
@@ -629,8 +626,8 @@ void RWorldRenderer2d::paint(QPainter & painter) const
     std::shared_ptr<SegmentPadFp64> segments = m_world->collect_live_segments();
     for (size_t i = 0; i < segments->size(); ++i)
     {
-        painter.drawLine(map(segments->x0(i), segments->y0(i)),
-                         map(segments->x1(i), segments->y1(i)));
+        painter.drawLine(m_view.screen_from_world(segments->p0(i)).asQPointF(),
+                         m_view.screen_from_world(segments->p1(i)).asQPointF());
     }
 
     // Cubic Beziers; QPainterPath flattens them adaptively, so no sampling.
@@ -641,8 +638,10 @@ void RWorldRenderer2d::paint(QPainter & painter) const
         for (size_t i = 0; i < curves->size(); ++i)
         {
             Bezier3dFp64 const c = curves->get(i);
-            path.moveTo(map(c.x0(), c.y0()));
-            path.cubicTo(map(c.x1(), c.y1()), map(c.x2(), c.y2()), map(c.x3(), c.y3()));
+            path.moveTo(m_view.screen_from_world(c.p0()).asQPointF());
+            path.cubicTo(m_view.screen_from_world(c.p1()).asQPointF(),
+                         m_view.screen_from_world(c.p2()).asQPointF(),
+                         m_view.screen_from_world(c.p3()).asQPointF());
         }
         painter.setBrush(Qt::NoBrush); // stroke the outline only, never fill
         painter.drawPath(path);
@@ -659,7 +658,7 @@ void RWorldRenderer2d::paint(QPainter & painter) const
         painter.setPen(point_pen);
         for (size_t i = 0; i < points->size(); ++i)
         {
-            painter.drawPoint(map(points->x(i), points->y(i)));
+            painter.drawPoint(m_view.screen_from_world(points->get(i)).asQPointF());
         }
     }
 }
@@ -697,7 +696,7 @@ void RWorldRenderer2d::paint_shape_annotations(
     for (int32_t const id : ids)
     {
         auto const bb = m_world->shape_bbox(id);
-        QRectF box(map(bb[0], bb[3]), map(bb[2], bb[1]));
+        QRectF box(map(bb.min_x(), bb.max_y()), map(bb.max_x(), bb.min_y()));
         box = box.normalized().adjusted(-PAD, -PAD, PAD, PAD);
         boxes.push_back(box);
         if (place_labels)
