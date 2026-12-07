@@ -18,6 +18,7 @@
 #include <QColor>
 #include <QImage>
 #include <QKeyEvent>
+#include <QLineF>
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
@@ -78,6 +79,9 @@ constexpr double HANDLE_CURSOR_STEP = 0.05;
 // How far an arrow key nudges the selection, in screen pixels, and with Shift.
 constexpr double NUDGE_PX = 1.0;
 constexpr double NUDGE_SHIFT_PX = 10.0;
+
+// A selection box side shorter than this on screen is flat, as a line's is.
+constexpr double FLAT_BOX_PX = 1.0;
 
 /// Arrowhead at `end` pointing along the unit direction `dir`.
 QPolygonF arrow_head(QPointF const & end, QPointF const & dir)
@@ -469,7 +473,13 @@ void R2DWidget::paintSelection(QPainter & painter) const
     pen.setStyle(Qt::DashLine);
     painter.setPen(pen);
     painter.setBrush(Qt::NoBrush);
-    painter.drawPolygon(box);
+    // A flat box, such as a line's, outlines the shape itself and would paint
+    // over its stroke; the handles alone mark that selection.
+    bool const flat = QLineF(box[0], box[1]).length() < FLAT_BOX_PX || QLineF(box[1], box[2]).length() < FLAT_BOX_PX;
+    if (!flat)
+    {
+        painter.drawPolygon(box);
+    }
 
     // Short stem from the box's top-left corner out to the rotate knob.
     QPointF const handle = rotateHandlePos();

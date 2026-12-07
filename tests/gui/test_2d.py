@@ -296,6 +296,24 @@ class R2DWidgetSelectToolTC(unittest.TestCase):
         self.world.undo()
         self.assertFalse(self.world.shape_is_live(self.sid))
 
+    def test_a_selected_line_shows_its_own_stroke(self):
+        # A line's box is flat, so its outline would lie on the line and
+        # paint the selection color over the stroke.
+        line = self.world.add_line(-2, -2, 2, -2)
+        style = self.world.shape_style(line)
+        style["stroke_color"] = 0xFF0000FF
+        self.world.set_shape_style(line, **style)
+        _send_mouse(self.target, 'press', 100, 140)
+        _send_mouse(self.target, 'release', 100, 140)
+        self.assertEqual(self.widget.selectedShape, line)
+        image = self.target.grab().toImage()
+        dpr = image.devicePixelRatio()
+        for x in (75, 90, 110, 125):
+            got = image.pixelColor(round(x * dpr), round(140 * dpr))
+            # Antialiasing softens the red a little, never into the blue.
+            self.assertGreater(got.red(), 200, x)
+            self.assertLess(got.blue(), 100, x)
+
     def test_a_draw_tool_shows_no_rotate_cursor(self):
         from PySide6 import QtCore
         self.widget.setDrawTool("circle")
