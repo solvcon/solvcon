@@ -75,6 +75,10 @@ constexpr double MIN_SCALE_EXTENT_PX = 2.0;
 // than this, in radians.
 constexpr double HANDLE_CURSOR_STEP = 0.05;
 
+// How far an arrow key nudges the selection, in screen pixels, and with Shift.
+constexpr double NUDGE_PX = 1.0;
+constexpr double NUDGE_SHIFT_PX = 10.0;
+
 /// Arrowhead at `end` pointing along the unit direction `dir`.
 QPolygonF arrow_head(QPointF const & end, QPointF const & dir)
 {
@@ -1227,7 +1231,33 @@ void R2DWidget::keyPressEvent(QKeyEvent * event)
         event->accept();
         return;
     }
+    if ((key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down) && hasHandles() && m_drag == EditDrag::None)
+    {
+        nudgeSelection(key, event->modifiers().testFlag(Qt::ShiftModifier));
+        event->accept();
+        return;
+    }
     QWidget::keyPressEvent(event);
+}
+
+void R2DWidget::nudgeSelection(int key, bool far)
+{
+    double const step = (far ? NUDGE_SHIFT_PX : NUDGE_PX) / m_view.zoom();
+    double dx = 0.0, dy = 0.0;
+    switch (key)
+    {
+    case Qt::Key_Left: dx = -step; break;
+    case Qt::Key_Right: dx = step; break;
+    // World y points up while the screen's points down.
+    case Qt::Key_Up: dy = step; break;
+    case Qt::Key_Down: dy = -step; break;
+    default: return;
+    }
+    // Each press is its own undo step.
+    m_world->begin_operation();
+    m_world->translate_shape(m_selected, dx, dy);
+    m_world->end_operation();
+    update();
 }
 
 void R2DWidget::resizeEvent(QResizeEvent * event)

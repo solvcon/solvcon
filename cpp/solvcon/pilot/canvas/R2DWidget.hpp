@@ -201,6 +201,9 @@ private:
      */
     void paintSelection(QPainter & painter) const;
 
+    /// Move the selection one arrow-key step along `key`, or ten with `far`, as one undo step.
+    void nudgeSelection(int key, bool far);
+
     /**
      * Paint the node-edit path's handle lines, handle knobs, and node markers;
      * a no-op unless node-edit mode is on.

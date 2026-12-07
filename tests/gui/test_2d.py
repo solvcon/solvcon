@@ -62,12 +62,14 @@ def _send_mouse(widget, kind, x, y, modifiers=None):
     QtWidgets.QApplication.sendEvent(widget, event)
 
 
-def _send_key(widget, key):
-    """Post a synthetic key press of ``key`` to ``widget``.
+def _send_key(widget, key, modifiers=None):
+    """Post a synthetic key press of ``key`` to ``widget``, with keyboard
+    ``modifiers`` held (none by default).
     """
     from PySide6 import QtCore, QtGui, QtWidgets
-    event = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key,
-                            QtCore.Qt.NoModifier)
+    if modifiers is None:
+        modifiers = QtCore.Qt.NoModifier
+    event = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key, modifiers)
     QtWidgets.QApplication.sendEvent(widget, event)
 
 
@@ -264,6 +266,35 @@ class R2DWidgetSelectToolTC(unittest.TestCase):
         _send_mouse(self.target, 'release', 150, 130)
         self.assertEqual(self.widget.drawTool, "rectangle")
         self.assertEqual(self.world.nshape, 1)
+
+    def _center(self):
+        c = self.world.shape_obb(self.sid).center
+        return round(c.x, 9), round(c.y, 9)
+
+    def test_arrow_keys_nudge_the_selection_a_step_at_a_time(self):
+        from PySide6 import QtCore
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        # One screen pixel is 0.05 at zoom 20, and Shift steps ten of them.
+        # Up is up on screen, which is +y in the world.
+        _send_key(self.target, QtCore.Qt.Key_Right)
+        self.assertEqual(self._center(), (0.05, 0))
+        _send_key(self.target, QtCore.Qt.Key_Up, QtCore.Qt.ShiftModifier)
+        self.assertEqual(self._center(), (0.05, 0.5))
+        _send_key(self.target, QtCore.Qt.Key_Left)
+        _send_key(self.target, QtCore.Qt.Key_Down)
+        self.assertEqual(self._center(), (0, 0.45))
+        # Each press is an undo step of its own.
+        self.world.undo()
+        self.assertEqual(self._center(), (0.0, 0.5))
+
+    def test_arrow_keys_move_nothing_without_a_selection(self):
+        from PySide6 import QtCore
+        _send_key(self.target, QtCore.Qt.Key_Right)
+        self.assertEqual(self._center(), (0, 0))
+        # No step was recorded: the next undo takes the shape's creation back.
+        self.world.undo()
+        self.assertFalse(self.world.shape_is_live(self.sid))
 
     def test_a_draw_tool_shows_no_rotate_cursor(self):
         from PySide6 import QtCore
