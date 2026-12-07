@@ -168,6 +168,11 @@ public:
     /// Hook for subsequent stages; current implementation triggers a repaint.
     void requestRepaint() { update(); }
 
+signals:
+
+    /// Emitted when the canvas switches its own tool, as it does to select after a shape is drawn.
+    void drawToolChanged(QString const & name);
+
 protected:
 
     void paintEvent(QPaintEvent * event) override;

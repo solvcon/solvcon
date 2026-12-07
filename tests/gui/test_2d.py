@@ -248,6 +248,23 @@ class R2DWidgetSelectToolTC(unittest.TestCase):
         self.assertGreater(obb.height, 0.0)
         self.assertEqual(self._box()[0], (-2, 1))
 
+    def test_drawing_a_shape_hands_it_to_the_select_tool(self):
+        # The menu and toolbox read the manager's tool, so it follows too.
+        self.mgr.setDrawTool("rectangle")
+        _send_mouse(self.target, 'press', 150, 130)
+        _send_mouse(self.target, 'move', 190, 160)
+        _send_mouse(self.target, 'release', 190, 160)
+        self.assertEqual(self.widget.drawTool, "select")
+        self.assertEqual(self.mgr.drawTool, "select")
+        self.assertEqual(self.widget.selectedShape, self.world.nshape - 1)
+
+    def test_a_click_that_draws_nothing_keeps_the_draw_tool(self):
+        self.mgr.setDrawTool("rectangle")
+        _send_mouse(self.target, 'press', 150, 130)
+        _send_mouse(self.target, 'release', 150, 130)
+        self.assertEqual(self.widget.drawTool, "rectangle")
+        self.assertEqual(self.world.nshape, 1)
+
     def test_a_draw_tool_shows_no_rotate_cursor(self):
         from PySide6 import QtCore
         self.widget.setDrawTool("circle")

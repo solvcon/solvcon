@@ -288,6 +288,19 @@ R2DWidget * RManager::add2DWidget()
             }
         }
 
+        // A canvas that switches its own tool moves the tool radios with it.
+        QObject::connect(
+            viewer,
+            &R2DWidget::drawToolChanged,
+            viewer,
+            [this, viewer](QString const & name)
+            {
+                if (currentR2DWidget() == viewer)
+                {
+                    setDrawTool(name.toStdString());
+                }
+            });
+
         viewer->setWindowTitle("2D canvas");
         viewer->show();
         auto * subwin = this->addSubWindow(viewer);

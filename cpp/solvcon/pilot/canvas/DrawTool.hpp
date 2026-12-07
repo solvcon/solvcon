@@ -55,8 +55,8 @@ public:
                        QColor const & color,
                        std::span<Point3dFp64 const> points) const;
 
-    /// Commit the shape described by the gesture world `points` into `world`.
-    virtual void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const = 0;
+    /// Commit the shape described by the gesture world `points` into `world`, returning its id, or -1 when the tool draws none.
+    virtual int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const = 0;
 
 protected:
 

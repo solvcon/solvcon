@@ -1166,7 +1166,14 @@ void R2DWidget::mouseReleaseEvent(QMouseEvent * event)
         if (m_world && drag_px >= MIN_DRAW_DRAG_PX)
         {
             std::array<Point3dFp64, 2> const points{m_draw_start, m_draw_current};
-            m_tool->commit(*m_world, points);
+            int32_t const created = m_tool->commit(*m_world, points);
+            // Hand the new shape over to the select tool, ready to edit.
+            if (created >= 0)
+            {
+                setDrawTool(default_draw_tool_name());
+                setSelectedShape(created);
+                emit drawToolChanged(QString::fromStdString(drawTool()));
+            }
         }
 
         update();

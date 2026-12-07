@@ -51,7 +51,7 @@ public:
 
     bool can_draw_shape() const override { return false; }
 
-    void commit(WorldFp64 &, std::span<Point3dFp64 const>) const override {}
+    int32_t commit(WorldFp64 &, std::span<Point3dFp64 const>) const override { return -1; }
 
 protected:
 
@@ -71,7 +71,7 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
     {
         if (points.size() < 2)
         {
@@ -79,7 +79,7 @@ public:
         }
         Point3dFp64 const & center = points.front();
         Point3dFp64 const & rim = points.back();
-        world.add_circle(center.x(), center.y(), (rim - center).calc_length());
+        return world.add_circle(center.x(), center.y(), (rim - center).calc_length());
     }
 
 protected:
@@ -117,7 +117,7 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
     {
         if (points.size() < 2)
         {
@@ -126,7 +126,7 @@ public:
 
         Point3dFp64 const & p0 = points.front();
         Point3dFp64 const & p1 = points.back();
-        world.add_line(p0.x(), p0.y(), p1.x(), p1.y());
+        return world.add_line(p0.x(), p0.y(), p1.x(), p1.y());
     }
 
 protected:
@@ -160,7 +160,7 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
     {
         if (points.size() < 2)
         {
@@ -170,7 +170,7 @@ public:
         Point3dFp64 const & anchor = points.front();
         Point3dFp64 const & corner = points.back();
         double const apex_x = (anchor.x() + corner.x()) * 0.5;
-        world.add_triangle(anchor.x(), anchor.y(), corner.x(), anchor.y(), apex_x, corner.y());
+        return world.add_triangle(anchor.x(), anchor.y(), corner.x(), anchor.y(), apex_x, corner.y());
     }
 
 protected:
@@ -207,7 +207,7 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
     {
         if (points.size() < 2)
         {
@@ -220,7 +220,7 @@ public:
         double const max_x = std::max(corner0.x(), corner1.x());
         double const min_y = std::min(corner0.y(), corner1.y());
         double const max_y = std::max(corner0.y(), corner1.y());
-        world.add_rectangle(min_x, min_y, max_x, max_y);
+        return world.add_rectangle(min_x, min_y, max_x, max_y);
     }
 
 protected:
@@ -253,7 +253,7 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
     {
         if (points.size() < 2)
         {
@@ -262,7 +262,7 @@ public:
 
         Point3dFp64 const & center = points.front();
         Point3dFp64 const & corner = points.back();
-        world.add_ellipse(center.x(), center.y(), std::fabs(corner.x() - center.x()), std::fabs(corner.y() - center.y()));
+        return world.add_ellipse(center.x(), center.y(), std::fabs(corner.x() - center.x()), std::fabs(corner.y() - center.y()));
     }
 
 protected:
@@ -301,14 +301,14 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
     {
         if (points.size() < 2)
         {
             throw std::invalid_argument("CurveTool::commit: need at least two points");
         }
         auto const c = control_points(points.front(), points.back());
-        world.add_bezier_shape(c[0], c[1], c[2], c[3]);
+        return world.add_bezier_shape(c[0], c[1], c[2], c[3]);
     }
 
 protected:
