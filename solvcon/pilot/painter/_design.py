@@ -168,9 +168,9 @@ class DesignPage(PaletteStyled):
     selection itself, id and type and box, which is both what the page shows
     and cheap enough to read every tick.
 
-    X and Y are the selection's center and are editable; W and H come from the
-    same oriented box and stay read-only until the world grows a scale
-    operation.
+    X and Y are the selection's center, and W and H the sides of the same
+    oriented box. All four are editable: X and Y move the shape, and W and H
+    scale it along its own sides about its center.
     """
 
     # Poll period in milliseconds. The fields are read while a drag moves the
@@ -189,7 +189,7 @@ class DesignPage(PaletteStyled):
     #: The header text while nothing is selected.
     EMPTY_TEXT = "Nothing selected"
 
-    _POSITION = (("X", True), ("Y", True), ("W", False), ("H", False))
+    _POSITION = (("X", True), ("Y", True), ("W", True), ("H", True))
 
     _ICON_PX = 13
     _MARGINS = (12, 11, 12, 11)
@@ -322,8 +322,6 @@ class DesignPage(PaletteStyled):
             if editable:
                 field.committed.connect(
                     lambda value, at=letter: self._on_committed(at, value))
-            else:
-                field.setToolTip(f"{letter}  (needs the scale operation)")
             layout.addWidget(field, index // 2, index % 2)
             self.fields[letter] = field
         return layout
@@ -431,11 +429,15 @@ class DesignPage(PaletteStyled):
         self.refresh()
 
     def _on_committed(self, axis, value):
-        """Move the selection so its center reads ``value`` on ``axis``."""
+        """Move the selection so its center reads ``value`` on ``axis``, or
+        scale it so its side reads ``value`` for W and H."""
         widget, world, shape = self._selection()
         if world is None:
             return
         obb = world.shape_obb(shape)
+        if axis in ("W", "H"):
+            self._resize(widget, world, shape, obb, axis, value)
+            return
         if "X" == axis:
             delta = (value - obb.center.x, 0.0)
         else:
@@ -450,6 +452,27 @@ class DesignPage(PaletteStyled):
         world.begin_operation()
         try:
             world.translate_shape(shape, *delta)
+        finally:
+            world.end_operation()
+
+        widget.requestRepaint()
+        self.refresh()
+
+    def _resize(self, widget, world, shape, obb, axis, value):
+        """Scale the selection about its center so side ``axis`` is
+        ``value``."""
+        side = obb.width if "W" == axis else obb.height
+        # A line has no height to scale, and a side must stay a length.
+        factor = value / side if side > 0.0 and value > 0.0 else math.nan
+        if not (math.isfinite(factor) and factor > 0.0
+                and math.isfinite(value)):
+            self.fields[axis].revert()
+            return
+        sx, sy = (factor, 1.0) if "W" == axis else (1.0, factor)
+
+        world.begin_operation()
+        try:
+            world.scale_shape(shape, sx, sy, obb.center.x, obb.center.y)
         finally:
             world.end_operation()
 

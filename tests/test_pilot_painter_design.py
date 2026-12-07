@@ -87,9 +87,9 @@ class PainterDesignPageTC(unittest.TestCase):
         self.assertFalse(self.page._badge.isHidden())
         self.assertFalse(self.page._icon.pixmap().isNull())
         self.assertEqual(self._values(), {"X": 0, "Y": 0, "W": 4, "H": 2})
-        # W and H wait on the scale operation the world does not have.
-        self.assertFalse(self.page.fields["X"].edit.isReadOnly())
-        self.assertTrue(self.page.fields["W"].edit.isReadOnly())
+        for letter, field in self.page.fields.items():
+            with self.subTest(letter=letter):
+                self.assertFalse(field.edit.isReadOnly())
 
     def test_the_size_is_the_shape_own_box(self):
         # A quarter turn leaves the rectangle 4 by 2; only the axis-aligned
@@ -117,6 +117,47 @@ class PainterDesignPageTC(unittest.TestCase):
         self.world.undo()
         self.page.refresh()
         self.assertAlmostEqual(self.page.fields["X"].value(), 0)
+
+    def test_editing_w_resizes_the_shape_about_its_center(self):
+        self._select(self.sid)
+        self._commit("W", "10")
+        obb = self.world.shape_obb(self.sid)
+        self.assertAlmostEqual(obb.width, 10)
+        self.assertAlmostEqual(obb.height, 2)
+        self.assertAlmostEqual(obb.center.x, 0)
+        self.assertAlmostEqual(obb.center.y, 0)
+        self.assertEqual(self.canvas.repaints, 1)
+        self.world.undo()
+        self.page.refresh()
+        self.assertAlmostEqual(self.page.fields["W"].value(), 4)
+
+    def test_editing_h_resizes_a_turned_shape_along_its_own_side(self):
+        # H is the box's own height, so the turned shape grows across its
+        # long side and keeps its turn.
+        self.world.rotate_shape(self.sid, 0.25 * math.pi, 0.0, 0.0)
+        self._select(self.sid)
+        self._commit("H", "5")
+        obb = self.world.shape_obb(self.sid)
+        self.assertAlmostEqual(obb.width, 4)
+        self.assertAlmostEqual(obb.height, 5)
+
+    def test_a_size_that_is_not_a_length_is_refused(self):
+        self._select(self.sid)
+        for text in ("0", "-3", "inf"):
+            with self.subTest(text=text):
+                self._commit("W", text)
+                self.assertEqual(self.page.fields["W"].edit.text(), "4")
+        self.assertEqual(self.canvas.repaints, 0)
+
+    def test_a_line_has_no_height_to_resize(self):
+        # Scaling zero by any factor is still zero, so the edit cannot land.
+        line = self.world.add_line(0, 0, 3, 0)
+        self._select(line)
+        self._commit("H", "2")
+        self.assertEqual(self.page.fields["H"].edit.text(), "0")
+        self.assertEqual(self.canvas.repaints, 0)
+        self._commit("W", "6")
+        self.assertAlmostEqual(self.world.shape_obb(line).width, 6)
 
     def test_an_edit_that_changes_nothing_writes_nothing(self):
         # Text that parses to the value already shown, and text that does
