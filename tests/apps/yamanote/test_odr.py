@@ -467,4 +467,21 @@ def test_construct_road_map_without_junctions_or_rules():
     assert lane.speed == lane.access == []
 
 
+def test_dump_railway_and_street(tmp_path):
+    """Reload both layers and follow the street junction in the saved map."""
+    roadmap = odr.load(CURVE, layer='railway')
+    odr.load(JUNCTION, roadmap, layer='street', assume_aligned=True)
+    path = tmp_path / 'combined.xodr'
+    odr.dump(roadmap, path)
+
+    saved = odr.load(path)
+    railway, street = saved.sources
+    assert (railway.layer, railway.road_ids, railway.junction_ids) == (
+        'railway', (0,), ())
+    assert (street.layer, street.road_ids, street.junction_ids) == (
+        'street', (1, 2), (0,))
+    connection, = saved.junctions[0].connections
+    assert (connection.incoming_road, connection.connecting_road) == (2, 1)
+
+
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:
