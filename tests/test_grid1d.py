@@ -56,7 +56,7 @@ class StaticGrid1dTC(unittest.TestCase):
             return gd2.coord
 
         coord = check_life_cycle()
-        self.assertEqual([0, 1, 2, 3, 4], coord.ndarray.tolist())
+        self.assertEqual([0, 1, 2, 3, 4], coord.tolist())
 
     def test_fill(self):
 

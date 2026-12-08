@@ -607,9 +607,8 @@ class McapInOutTC(unittest.TestCase):
             ext = reader.extract(TOPIC, plan)
             self.assertIsInstance(ext.time, sc.SimpleArrayUint64)
             self.assertIsInstance(ext.columns["mode"], sc.SimpleArrayUint32)
-            self.assertEqual(ext.time.ndarray.tolist(), [10, 20, 30, 40])
-            self.assertEqual(ext.columns["mode"].ndarray.tolist(),
-                             [0, 1, 0, 1])
+            self.assertEqual(ext.time.tolist(), [10, 20, 30, 40])
+            self.assertEqual(ext.columns["mode"].tolist(), [0, 1, 0, 1])
 
             # Frames, one pass for every topic.
             frame = reader.extract_frame_many({TOPIC: None})[TOPIC]
@@ -679,7 +678,7 @@ class McapInOutTC(unittest.TestCase):
         with mcap.Reader(path) as reader:
             ext = reader.extract("/signals", ["frame_id", "samples",
                                               "count"])
-        self.assertEqual(ext.time.ndarray.tolist(), [10, 20])
+        self.assertEqual(ext.time.tolist(), [10, 20])
         self.assertIsInstance(ext.columns["count"], sc.SimpleArrayUint32)
         self.assertEqual(ext.columns["frame_id"].dtype, object)
         self.assertEqual(ext.columns["frame_id"].tolist(), ["abc", "abc"])

@@ -40,20 +40,18 @@ class NumpyInputTC(unittest.TestCase):
         values = np.array([1.0, 3.0, 5.0], dtype='float64')
         flags = np.array([False, True, True], dtype='bool')
 
+        self.assertEqual(ts.merge_sorted_unique(times).tolist(), [0, 10, 20])
         self.assertEqual(
-            ts.merge_sorted_unique(times).ndarray.tolist(), [0, 10, 20])
+            ts.dedup_last(times, values)[1].tolist(), [1.0, 3.0, 5.0])
+        self.assertEqual(ts.deriv(times, values)[1].tolist(), [0.2, 0.2])
         self.assertEqual(
-            ts.dedup_last(times, values)[1].ndarray.tolist(), [1.0, 3.0, 5.0])
-        self.assertEqual(
-            ts.deriv(times, values)[1].ndarray.tolist(), [0.2, 0.2])
-        self.assertEqual(
-            ts.movavg(times, values, span=10)[1].ndarray.tolist(),
+            ts.movavg(times, values, span=10)[1].tolist(),
             [1.0, 3.0, 5.0])
         self.assertEqual(
-            ts.held(times, flags, span=10)[1].ndarray.tolist(),
+            ts.held(times, flags, span=10)[1].tolist(),
             [False, False, True])
         self.assertEqual(
-            ts.true_intervals(times, flags).ndarray.tolist(), [[10, 20, 10]])
+            ts.true_intervals(times, flags).tolist(), [[10, 20, 10]])
 
     def test_strided_ndarrays_keep_their_logical_order(self):
         times = np.arange(0, 60, 10, dtype='uint64')[::2]
@@ -61,8 +59,8 @@ class NumpyInputTC(unittest.TestCase):
 
         output_times, output_values = ts.deriv(times, values)
 
-        self.assertEqual(output_times.ndarray.tolist(), [20, 40])
-        self.assertEqual(output_values.ndarray.tolist(), [0.1, 0.1])
+        self.assertEqual(output_times.tolist(), [20, 40])
+        self.assertEqual(output_values.tolist(), [0.1, 0.1])
 
     def test_arrayplex_inputs_alias_their_ndarray(self):
         ntimes = np.array([0, 10, 20], dtype='uint64')
@@ -74,8 +72,8 @@ class NumpyInputTC(unittest.TestCase):
         output_times, output_values = ts.deriv(times, values)
 
         self.assertIs(type(output_values), solvcon.SimpleArrayFloat64)
-        self.assertEqual(output_times.ndarray.tolist(), [10, 20])
-        self.assertEqual(output_values.ndarray.tolist(), [0.4, 0.0])
+        self.assertEqual(output_times.tolist(), [10, 20])
+        self.assertEqual(output_values.tolist(), [0.4, 0.0])
 
     def test_arrayplex_inputs_reach_merge_sorted_unique(self):
         times = solvcon.SimpleArray(array=np.array([0, 10, 20],
@@ -83,7 +81,7 @@ class NumpyInputTC(unittest.TestCase):
 
         merged = ts.merge_sorted_unique(times)
 
-        self.assertEqual(merged.ndarray.tolist(), [0, 10, 20])
+        self.assertEqual(merged.tolist(), [0, 10, 20])
 
     def test_strided_arrayplex_inputs_keep_their_logical_order(self):
         ntimes = np.arange(0, 60, 10, dtype='uint64')[::2]
@@ -96,8 +94,8 @@ class NumpyInputTC(unittest.TestCase):
 
         self.assertEqual(list(times), [0, 20, 40])
         self.assertEqual(list(values), [0.0, 6.0, 4.0])
-        self.assertEqual(output_times.ndarray.tolist(), [20, 40])
-        self.assertEqual(output_values.ndarray.tolist(), [0.3, -0.1])
+        self.assertEqual(output_times.tolist(), [20, 40])
+        self.assertEqual(output_values.tolist(), [0.3, -0.1])
 
 
 class MergeSortedUniqueTC(unittest.TestCase):
@@ -105,23 +103,23 @@ class MergeSortedUniqueTC(unittest.TestCase):
     def test_union_grid(self):
         grid = ts.merge_sorted_unique(u64([0, 10, 20, 30]), u64([5, 10, 25]))
         self.assertIs(type(grid), solvcon.SimpleArrayUint64)
-        self.assertEqual(grid.ndarray.tolist(), [0, 5, 10, 20, 25, 30])
+        self.assertEqual(grid.tolist(), [0, 5, 10, 20, 25, 30])
 
     def test_repeat_within_and_across_arrays_appears_once(self):
         grid = ts.merge_sorted_unique(u64([1, 1, 2]), u64([2, 3, 3]),
                                       u64([3]))
-        self.assertEqual(grid.ndarray.tolist(), [1, 2, 3])
+        self.assertEqual(grid.tolist(), [1, 2, 3])
 
     def test_single_array_drops_its_repeats(self):
         grid = ts.merge_sorted_unique(u64([4, 4, 4, 9]))
-        self.assertEqual(grid.ndarray.tolist(), [4, 9])
+        self.assertEqual(grid.tolist(), [4, 9])
 
     def test_no_or_empty_input_gives_empty_grid(self):
         self.assertEqual(ts.merge_sorted_unique().shape, (0,))
         self.assertEqual(ts.merge_sorted_unique(u64([]), u64([])).shape,
                          (0,))
         grid = ts.merge_sorted_unique(u64([]), u64([7]))
-        self.assertEqual(grid.ndarray.tolist(), [7])
+        self.assertEqual(grid.tolist(), [7])
 
     def test_against_numpy_union(self):
         rng = np.random.default_rng(20260817)
@@ -137,7 +135,7 @@ class MergeSortedUniqueTC(unittest.TestCase):
         ndata = np.arange(12, dtype='uint64')[::4]
         grid = ts.merge_sorted_unique(solvcon.SimpleArrayUint64(array=ndata),
                                       u64([2]))
-        self.assertEqual(grid.ndarray.tolist(), [0, 2, 4, 8])
+        self.assertEqual(grid.tolist(), [0, 2, 4, 8])
 
     def test_zero_stride_view_counts_its_elements(self):
         # A broadcast view repeats one element with stride 0; the merge
@@ -146,7 +144,7 @@ class MergeSortedUniqueTC(unittest.TestCase):
         view = np.lib.stride_tricks.as_strided(base, shape=(3,), strides=(0,))
         grid = ts.merge_sorted_unique(solvcon.SimpleArrayUint64(array=view),
                                       u64([5]))
-        self.assertEqual(grid.ndarray.tolist(), [5, 7])
+        self.assertEqual(grid.tolist(), [5, 7])
 
     def test_unsorted_array_raises(self):
         msg = ("array 1 must be non-decreasing but element 2 = 2 is less "
@@ -169,14 +167,14 @@ class DedupLastTC(unittest.TestCase):
         times = u64([0, 1, 1, 1, 2, 3, 3])
         values = f64([0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5])
         otimes, ovalues = ts.dedup_last(times, values)
-        self.assertEqual(otimes.ndarray.tolist(), [0, 1, 2, 3])
-        self.assertEqual(ovalues.ndarray.tolist(), [0.5, 2.0, 2.5, 3.5])
+        self.assertEqual(otimes.tolist(), [0, 1, 2, 3])
+        self.assertEqual(ovalues.tolist(), [0.5, 2.0, 2.5, 3.5])
 
     def test_series_without_repeat_comes_back_as_a_copy(self):
         times, values = u64([2, 5, 9]), f64([1.0, 2.0, 3.0])
         otimes, ovalues = ts.dedup_last(times, values)
-        self.assertEqual(otimes.ndarray.tolist(), [2, 5, 9])
-        self.assertEqual(ovalues.ndarray.tolist(), [1.0, 2.0, 3.0])
+        self.assertEqual(otimes.tolist(), [2, 5, 9])
+        self.assertEqual(ovalues.tolist(), [1.0, 2.0, 3.0])
         otimes[0], ovalues[0] = 99, -1.0
         self.assertEqual((times[0], values[0]), (2, 1.0))
 
@@ -186,26 +184,25 @@ class DedupLastTC(unittest.TestCase):
         values = solvcon.SimpleArrayFloat64(
             array=np.arange(6, dtype='float64')[::2])
         otimes, ovalues = ts.dedup_last(times, values)
-        self.assertEqual(otimes.ndarray.tolist(), [0, 4, 8])
-        self.assertEqual(ovalues.ndarray.tolist(), [0.0, 2.0, 4.0])
+        self.assertEqual(otimes.tolist(), [0, 4, 8])
+        self.assertEqual(ovalues.tolist(), [0.0, 2.0, 4.0])
         otimes, ovalues = ts.dedup_last(u64([0, 0, 5]), values)
-        self.assertEqual(otimes.ndarray.tolist(), [0, 5])
-        self.assertEqual(ovalues.ndarray.tolist(), [2.0, 4.0])
+        self.assertEqual(otimes.tolist(), [0, 5])
+        self.assertEqual(ovalues.tolist(), [2.0, 4.0])
 
     def test_repeat_at_head_and_all_equal_keep_the_last(self):
         otimes, ovalues = ts.dedup_last(u64([0, 0, 1]), f64([1.0, 2.0, 3.0]))
-        self.assertEqual(otimes.ndarray.tolist(), [0, 1])
-        self.assertEqual(ovalues.ndarray.tolist(), [2.0, 3.0])
+        self.assertEqual(otimes.tolist(), [0, 1])
+        self.assertEqual(ovalues.tolist(), [2.0, 3.0])
         otimes, ovalues = ts.dedup_last(u64([7, 7, 7]), f64([1.0, 2.0, 3.0]))
-        self.assertEqual(otimes.ndarray.tolist(), [7])
-        self.assertEqual(ovalues.ndarray.tolist(), [3.0])
+        self.assertEqual(otimes.tolist(), [7])
+        self.assertEqual(ovalues.tolist(), [3.0])
 
     def test_empty_and_single_pass_through(self):
         otimes, ovalues = ts.dedup_last(u64([]), f64([]))
         self.assertEqual((otimes.shape, ovalues.shape), ((0,), (0,)))
         otimes, ovalues = ts.dedup_last(u64([4]), f64([1.5]))
-        self.assertEqual((otimes.ndarray.tolist(), ovalues.ndarray.tolist()),
-                         ([4], [1.5]))
+        self.assertEqual((otimes.tolist(), ovalues.tolist()), ([4], [1.5]))
 
     def test_output_keeps_the_value_dtype(self):
         times = u64([1, 1, 2])
@@ -213,8 +210,8 @@ class DedupLastTC(unittest.TestCase):
             values = np.array([1, 0, 1], dtype=dtype)
             otimes, ovalues = ts.dedup_last(times, values)
             self.assertIs(type(ovalues), type(arr(dtype, [])), dtype)
-            self.assertEqual(otimes.ndarray.tolist(), [1, 2], dtype)
-            self.assertEqual(ovalues.ndarray.tolist(), [0, 1], dtype)
+            self.assertEqual(otimes.tolist(), [1, 2], dtype)
+            self.assertEqual(ovalues.tolist(), [0, 1], dtype)
 
     def test_invalid_input_raises(self):
         with self.assertRaisesRegex(ValueError, "dedup_last.*non-decreasing"):
@@ -243,8 +240,8 @@ class DerivTC(unittest.TestCase):
         values = f64([1.0, 3.0, 2.0, 5.0])
         otimes, oderiv = ts.deriv(times, values)
         self.assertIs(type(oderiv), solvcon.SimpleArrayFloat64)
-        self.assertEqual(otimes.ndarray.tolist(), [10, 30, 60])
-        self.assertEqual(oderiv.ndarray.tolist(), [0.2, -0.05, 0.1])
+        self.assertEqual(otimes.tolist(), [10, 30, 60])
+        self.assertEqual(oderiv.tolist(), [0.2, -0.05, 0.1])
 
     def test_against_numpy_diff_ratio(self):
         rng = np.random.default_rng(20260817)
@@ -265,11 +262,11 @@ class DerivTC(unittest.TestCase):
         times = u64([0, 4])
         _, oderiv = ts.deriv(times, arr('float32', [1.0, 3.0]))
         self.assertIs(type(oderiv), solvcon.SimpleArrayFloat32)
-        self.assertEqual(oderiv.ndarray.tolist(), [0.5])
+        self.assertEqual(oderiv.tolist(), [0.5])
         for dtype in INT_DTYPES:
             _, oderiv = ts.deriv(times, arr(dtype, [5, 3]))
             self.assertIs(type(oderiv), solvcon.SimpleArrayFloat64, dtype)
-            self.assertEqual(oderiv.ndarray.tolist(), [-0.5], dtype)
+            self.assertEqual(oderiv.tolist(), [-0.5], dtype)
 
     def test_integer_difference_keeps_sign_and_full_width(self):
         # SimpleArrayUint64.diff() wraps a fall to 2**64 - 2; deriv() takes
@@ -278,14 +275,14 @@ class DerivTC(unittest.TestCase):
         # magnitude.
         times = u64([0, 1, 2])
         _, oderiv = ts.deriv(times, arr('uint64', [5, 3, 2**63 + 1]))
-        self.assertEqual(oderiv.ndarray.tolist(), [-2.0, float(2**63 - 2)])
+        self.assertEqual(oderiv.tolist(), [-2.0, float(2**63 - 2)])
         expected = [float(2**64 - 1), -float(2**64 - 1)]
         _, oderiv = ts.deriv(times, arr('uint64', [0, 2**64 - 1, 0]))
-        self.assertEqual(oderiv.ndarray.tolist(), expected)
+        self.assertEqual(oderiv.tolist(), expected)
         _, oderiv = ts.deriv(times, arr('int64', [-2**63, 2**63 - 1, -2**63]))
-        self.assertEqual(oderiv.ndarray.tolist(), expected)
+        self.assertEqual(oderiv.tolist(), expected)
         _, oderiv = ts.deriv(u64([0, 1]), arr('int8', [-128, 127]))
-        self.assertEqual(oderiv.ndarray.tolist(), [255.0])
+        self.assertEqual(oderiv.tolist(), [255.0])
 
     def test_invalid_input_raises(self):
         msg = "strictly increasing"
@@ -308,8 +305,8 @@ class DerivTC(unittest.TestCase):
         )
         for times, values, etimes, ederiv in cases:
             otimes, oderiv = ts.deriv(*ts.dedup_last(u64(times), f64(values)))
-            self.assertEqual(otimes.ndarray.tolist(), etimes)
-            self.assertEqual(oderiv.ndarray.tolist(), ederiv)
+            self.assertEqual(otimes.tolist(), etimes)
+            self.assertEqual(oderiv.tolist(), ederiv)
 
     def test_strided_view_is_read_in_array_order(self):
         times = solvcon.SimpleArrayUint64(
@@ -317,15 +314,15 @@ class DerivTC(unittest.TestCase):
         values = solvcon.SimpleArrayFloat64(
             array=np.arange(6, dtype='float64')[::2])
         otimes, oderiv = ts.deriv(times, values)
-        self.assertEqual(otimes.ndarray.tolist(), [4, 8])
-        self.assertEqual(oderiv.ndarray.tolist(), [0.5, 0.5])
+        self.assertEqual(otimes.tolist(), [4, 8])
+        self.assertEqual(oderiv.tolist(), [0.5, 0.5])
 
     def test_chains_into_a_second_derivative(self):
         times = u64([0, 1, 2, 3])
         t_first, first = ts.deriv(times, f64([0.0, 1.0, 4.0, 9.0]))
         t_second, second = ts.deriv(t_first, first)
-        self.assertEqual(t_second.ndarray.tolist(), [2, 3])
-        self.assertEqual(second.ndarray.tolist(), [2.0, 2.0])
+        self.assertEqual(t_second.tolist(), [2, 3])
+        self.assertEqual(second.tolist(), [2.0, 2.0])
 
     def test_rejects_bool_and_complex_values(self):
         msg = "incompatible function arguments"
@@ -351,11 +348,11 @@ class MovavgTC(unittest.TestCase):
         values = f64([1.0, 2.0, 3.0, 4.0])
         otimes, omean = ts.movavg(times, values, span=20)
         self.assertIs(type(omean), solvcon.SimpleArrayFloat64)
-        self.assertEqual(otimes.ndarray.tolist(), [0, 10, 20, 30])
+        self.assertEqual(otimes.tolist(), [0, 10, 20, 30])
         # At t=20 the window is (0, 20]: the sample at 0 is exactly span
         # behind and out, so the mean is over 2.0 and 3.0. The two head
         # windows are partial and never empty.
-        self.assertEqual(omean.ndarray.tolist(), [1.0, 1.5, 2.5, 3.5])
+        self.assertEqual(omean.tolist(), [1.0, 1.5, 2.5, 3.5])
 
     def test_span_wider_than_the_log_does_not_underflow(self):
         # t - span wraps in uint64 near the head; every sample must stay in
@@ -363,10 +360,10 @@ class MovavgTC(unittest.TestCase):
         times = u64([0, 1, 2, 3])
         values = f64([1.0, 3.0, 5.0, 7.0])
         _, omean = ts.movavg(times, values, span=2**64 - 1)
-        self.assertEqual(omean.ndarray.tolist(), [1.0, 2.0, 3.0, 4.0])
+        self.assertEqual(omean.tolist(), [1.0, 2.0, 3.0, 4.0])
         big = u64([2**63, 2**63 + 1])
         _, omean = ts.movavg(big, f64([2.0, 4.0]), span=2**63 + 5)
-        self.assertEqual(omean.ndarray.tolist(), [2.0, 3.0])
+        self.assertEqual(omean.tolist(), [2.0, 3.0])
 
     def test_a_bad_sample_outlives_its_window(self):
         # The running sum subtracts a sample on the way out (see the TODO
@@ -379,7 +376,7 @@ class MovavgTC(unittest.TestCase):
             np.testing.assert_array_equal(omean.ndarray[0], bad)
             self.assertTrue(np.all(np.isnan(omean.ndarray[1:])))
         _, omean = ts.movavg(u64([0, 1, 2]), f64([1e17, 1.0, 1.0]), span=1)
-        self.assertEqual(omean.ndarray.tolist(), [1e17, 0.0, 0.0])
+        self.assertEqual(omean.tolist(), [1e17, 0.0, 0.0])
 
     def test_float32_stays_accurate_over_a_long_series(self):
         # The running sum is kept in double, so a float32 series with a
@@ -399,10 +396,10 @@ class MovavgTC(unittest.TestCase):
         times = u64([0, 10, 10, 10, 20])
         values = f64([0.0, 1.0, 2.0, 3.0, 4.0])
         otimes, omean = ts.movavg(times, values, span=15)
-        self.assertEqual(otimes.ndarray.tolist(), [0, 10, 10, 10, 20])
-        self.assertEqual(omean.ndarray.tolist(), [0.0, 1.5, 1.5, 1.5, 2.5])
+        self.assertEqual(otimes.tolist(), [0, 10, 10, 10, 20])
+        self.assertEqual(omean.tolist(), [0.0, 1.5, 1.5, 1.5, 2.5])
         _, omean = ts.movavg(u64([10, 10, 20]), f64([1.0, 3.0, 5.0]), span=5)
-        self.assertEqual(omean.ndarray.tolist(), [2.0, 2.0, 5.0])
+        self.assertEqual(omean.tolist(), [2.0, 2.0, 5.0])
 
     def test_against_a_naive_sweep(self):
         rng = np.random.default_rng(20260819)
@@ -420,18 +417,17 @@ class MovavgTC(unittest.TestCase):
         otimes, omean = ts.movavg(u64([]), f64([]), span=5)
         self.assertEqual((otimes.shape, omean.shape), ((0,), (0,)))
         otimes, omean = ts.movavg(u64([9]), f64([2.5]), span=5)
-        self.assertEqual((otimes.ndarray.tolist(), omean.ndarray.tolist()),
-                         ([9], [2.5]))
+        self.assertEqual((otimes.tolist(), omean.tolist()), ([9], [2.5]))
 
     def test_float32_keeps_float32_and_integer_gives_float64(self):
         times = u64([0, 1])
         _, omean = ts.movavg(times, arr('float32', [1.0, 2.0]), span=5)
         self.assertIs(type(omean), solvcon.SimpleArrayFloat32)
-        self.assertEqual(omean.ndarray.tolist(), [1.0, 1.5])
+        self.assertEqual(omean.tolist(), [1.0, 1.5])
         for dtype in INT_DTYPES:
             _, omean = ts.movavg(times, arr(dtype, [3, 4]), span=5)
             self.assertIs(type(omean), solvcon.SimpleArrayFloat64, dtype)
-            self.assertEqual(omean.ndarray.tolist(), [3.0, 3.5], dtype)
+            self.assertEqual(omean.tolist(), [3.0, 3.5], dtype)
 
     def test_strided_view_is_read_in_array_order(self):
         times = solvcon.SimpleArrayUint64(
@@ -439,15 +435,15 @@ class MovavgTC(unittest.TestCase):
         values = solvcon.SimpleArrayFloat64(
             array=np.arange(6, dtype='float64')[::2])
         otimes, omean = ts.movavg(times, values, span=5)
-        self.assertEqual(otimes.ndarray.tolist(), [0, 4, 8])
-        self.assertEqual(omean.ndarray.tolist(), [0.0, 1.0, 3.0])
+        self.assertEqual(otimes.tolist(), [0, 4, 8])
+        self.assertEqual(omean.tolist(), [0.0, 1.0, 3.0])
 
     def test_smooths_a_derivative(self):
         t_acc, acc = ts.deriv(u64([0, 1, 2, 3, 4]),
                               f64([0.0, 1.0, 0.0, 1.0, 0.0]))
         t_smooth, smooth = ts.movavg(t_acc, acc, span=2)
-        self.assertEqual(t_smooth.ndarray.tolist(), [1, 2, 3, 4])
-        self.assertEqual(smooth.ndarray.tolist(), [1.0, 0.0, 0.0, 0.0])
+        self.assertEqual(t_smooth.tolist(), [1, 2, 3, 4])
+        self.assertEqual(smooth.tolist(), [1.0, 0.0, 0.0, 0.0])
 
     def test_invalid_input_raises(self):
         with self.assertRaisesRegex(ValueError,
@@ -470,10 +466,9 @@ class HeldTC(unittest.TestCase):
         values = bl([True, True, True, True, True])
         otimes, oheld = ts.held(times, values, span=20)
         self.assertIs(type(oheld), solvcon.SimpleArrayBool)
-        self.assertEqual(otimes.ndarray.tolist(), [0, 10, 20, 30, 40])
+        self.assertEqual(otimes.tolist(), [0, 10, 20, 30, 40])
         # No sample at or before t - 20 until t = 20.
-        self.assertEqual(oheld.ndarray.tolist(),
-                         [False, False, True, True, True])
+        self.assertEqual(oheld.tolist(), [False, False, True, True, True])
 
     def test_a_false_inside_the_window_clears_it(self):
         times = u64([0, 10, 20, 30, 40, 50])
@@ -481,7 +476,7 @@ class HeldTC(unittest.TestCase):
         _, oheld = ts.held(times, values, span=20)
         # The false at 10 is in the window until t = 30, and the window at
         # t = 30 starts from the sample at 10, which is false as well.
-        self.assertEqual(oheld.ndarray.tolist(),
+        self.assertEqual(oheld.tolist(),
                          [False, False, False, False, True, True])
 
     def test_the_boundary_sample_carries_the_claim(self):
@@ -490,43 +485,40 @@ class HeldTC(unittest.TestCase):
         # state over (10, 20) comes from the boundary sample at 10.
         times = u64([0, 10, 30])
         _, oheld = ts.held(times, bl([True, False, True]), span=20)
-        self.assertEqual(oheld.ndarray.tolist(), [False, False, False])
+        self.assertEqual(oheld.tolist(), [False, False, False])
         _, oheld = ts.held(times, bl([True, True, True]), span=20)
-        self.assertEqual(oheld.ndarray.tolist(), [False, False, True])
+        self.assertEqual(oheld.tolist(), [False, False, True])
         # A sample exactly span behind t is the boundary, not a member.
         _, oheld = ts.held(u64([0, 20]), bl([True, True]), span=20)
-        self.assertEqual(oheld.ndarray.tolist(), [False, True])
+        self.assertEqual(oheld.tolist(), [False, True])
         _, oheld = ts.held(u64([0, 20]), bl([False, True]), span=20)
-        self.assertEqual(oheld.ndarray.tolist(), [False, False])
+        self.assertEqual(oheld.tolist(), [False, False])
 
     def test_span_wider_than_the_log_gives_false(self):
         times = u64([0, 1, 2])
         _, oheld = ts.held(times, bl([True, True, True]), span=2**64 - 1)
-        self.assertEqual(oheld.ndarray.tolist(), [False, False, False])
+        self.assertEqual(oheld.tolist(), [False, False, False])
         big = u64([2**63, 2**63 + 1, 2**63 + 2])
         _, oheld = ts.held(big, bl([True, True, True]), span=2**63 + 5)
-        self.assertEqual(oheld.ndarray.tolist(), [False, False, False])
+        self.assertEqual(oheld.tolist(), [False, False, False])
 
     def test_repeated_timestamp_needs_every_sample_of_the_group(self):
         # A group on the boundary resolves to its last sample; a false
         # anywhere in a group inside the window clears it.
         times = u64([0, 10, 10, 20])
         _, oheld = ts.held(times, bl([True, True, False, True]), span=10)
-        self.assertEqual(oheld.ndarray.tolist(),
-                         [False, False, False, False])
+        self.assertEqual(oheld.tolist(), [False, False, False, False])
         _, oheld = ts.held(times, bl([True, False, True, True]), span=10)
-        self.assertEqual(oheld.ndarray.tolist(), [False, False, False, True])
+        self.assertEqual(oheld.tolist(), [False, False, False, True])
         _, oheld = ts.held(u64([0, 10, 10, 15]),
                            bl([True, True, False, True]), span=10)
-        self.assertEqual(oheld.ndarray.tolist(),
-                         [False, False, False, False])
+        self.assertEqual(oheld.tolist(), [False, False, False, False])
 
     def test_empty_and_single_series(self):
         otimes, oheld = ts.held(u64([]), bl([]), span=5)
         self.assertEqual((otimes.shape, oheld.shape), ((0,), (0,)))
         otimes, oheld = ts.held(u64([9]), bl([True]), span=5)
-        self.assertEqual((otimes.ndarray.tolist(), oheld.ndarray.tolist()),
-                         ([9], [False]))
+        self.assertEqual((otimes.tolist(), oheld.tolist()), ([9], [False]))
 
     def test_strided_view_is_read_in_array_order(self):
         times = solvcon.SimpleArrayUint64(
@@ -535,18 +527,17 @@ class HeldTC(unittest.TestCase):
             array=np.array([True, False, True, False, True, False],
                            dtype='bool')[::2])
         otimes, oheld = ts.held(times, values, span=4)
-        self.assertEqual(otimes.ndarray.tolist(), [0, 4, 8])
-        self.assertEqual(oheld.ndarray.tolist(), [False, True, True])
+        self.assertEqual(otimes.tolist(), [0, 4, 8])
+        self.assertEqual(oheld.tolist(), [False, True, True])
 
     def test_holds_a_thresholded_moving_average(self):
         times = u64([0, 1, 2, 3, 4, 5])
         _, smooth = ts.movavg(times, f64([9.0, 1.0, 1.0, 1.0, 1.0, 1.0]),
                               span=2)
-        under = bl([v < 2.0 for v in smooth.ndarray.tolist()])
+        under = bl([v < 2.0 for v in smooth.tolist()])
         _, oheld = ts.held(times, under, span=2)
-        self.assertEqual(smooth.ndarray.tolist(),
-                         [9.0, 5.0, 1.0, 1.0, 1.0, 1.0])
-        self.assertEqual(oheld.ndarray.tolist(),
+        self.assertEqual(smooth.tolist(), [9.0, 5.0, 1.0, 1.0, 1.0, 1.0])
+        self.assertEqual(oheld.tolist(),
                          [False, False, False, False, True, True])
 
     def test_invalid_input_raises(self):
@@ -571,18 +562,17 @@ class TrueIntervalsTC(unittest.TestCase):
         runs = ts.true_intervals(times, values)
         self.assertIs(type(runs), solvcon.SimpleArrayUint64)
         self.assertEqual(runs.shape, (2, 3))
-        self.assertEqual(runs.ndarray.tolist(),
-                         [[10, 30, 20], [40, 50, 10]])
+        self.assertEqual(runs.tolist(), [[10, 30, 20], [40, 50, 10]])
 
     def test_run_open_at_log_end_closes_at_the_last_sample(self):
         # The log cannot say when the run ended, so the run ends with the
         # log; a run that starts at the last sample is kept with duration 0.
         runs = ts.true_intervals(u64([0, 10, 20]), bl([False, True, True]))
-        self.assertEqual(runs.ndarray.tolist(), [[10, 20, 10]])
+        self.assertEqual(runs.tolist(), [[10, 20, 10]])
         runs = ts.true_intervals(u64([0, 10, 20]), bl([True, False, True]))
-        self.assertEqual(runs.ndarray.tolist(), [[0, 10, 10], [20, 20, 0]])
+        self.assertEqual(runs.tolist(), [[0, 10, 10], [20, 20, 0]])
         runs = ts.true_intervals(u64([7]), bl([True]))
-        self.assertEqual(runs.ndarray.tolist(), [[7, 7, 0]])
+        self.assertEqual(runs.tolist(), [[7, 7, 0]])
 
     def test_repeated_timestamp_resolves_to_its_last_sample(self):
         # Only the last sample of a group counts, both for starting a run
@@ -592,9 +582,9 @@ class TrueIntervalsTC(unittest.TestCase):
         self.assertEqual(runs.shape, (0, 3))
         runs = ts.true_intervals(u64([0, 10, 10, 20]),
                                  bl([True, False, True, False]))
-        self.assertEqual(runs.ndarray.tolist(), [[0, 20, 20]])
+        self.assertEqual(runs.tolist(), [[0, 20, 20]])
         runs = ts.true_intervals(u64([5, 5]), bl([False, True]))
-        self.assertEqual(runs.ndarray.tolist(), [[5, 5, 0]])
+        self.assertEqual(runs.tolist(), [[5, 5, 0]])
 
     def test_never_true_and_empty_give_no_rows(self):
         runs = ts.true_intervals(u64([0, 1, 2]), bl([False, False, False]))
@@ -621,7 +611,7 @@ class TrueIntervalsTC(unittest.TestCase):
                 expected.append([open_start, int(ntimes[-1]),
                                  int(ntimes[-1]) - open_start])
             runs = ts.true_intervals(u64(ntimes), bl(nvalues))
-            self.assertEqual(runs.ndarray.tolist(), expected)
+            self.assertEqual(runs.tolist(), expected)
 
     def test_strided_view_is_read_in_array_order(self):
         times = solvcon.SimpleArrayUint64(
@@ -630,17 +620,16 @@ class TrueIntervalsTC(unittest.TestCase):
             array=np.array([True, False, False, True, True, False],
                            dtype='bool')[::2])
         runs = ts.true_intervals(times, values)
-        self.assertEqual(runs.ndarray.tolist(), [[0, 4, 4], [8, 8, 0]])
+        self.assertEqual(runs.tolist(), [[0, 4, 4], [8, 8, 0]])
 
     def test_extracts_where_a_smoothed_signal_exceeds_a_limit(self):
         times = u64([0, 1, 2, 3, 4, 5, 6])
         _, smooth = ts.movavg(times, f64([0.0, 0.0, 6.0, 6.0, 0.0, 0.0,
                                           0.0]), span=2)
-        over = bl([v > 2.0 for v in smooth.ndarray.tolist()])
+        over = bl([v > 2.0 for v in smooth.tolist()])
         runs = ts.true_intervals(times, over)
-        self.assertEqual(smooth.ndarray.tolist(),
-                         [0.0, 0.0, 3.0, 6.0, 3.0, 0.0, 0.0])
-        self.assertEqual(runs.ndarray.tolist(), [[2, 5, 3]])
+        self.assertEqual(smooth.tolist(), [0.0, 0.0, 3.0, 6.0, 3.0, 0.0, 0.0])
+        self.assertEqual(runs.tolist(), [[2, 5, 3]])
         self.assertEqual(int(runs.ndarray[:, 2].sum()), 3)
 
     def test_invalid_input_raises(self):

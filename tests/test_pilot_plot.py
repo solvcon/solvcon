@@ -540,7 +540,7 @@ class PilotPlotDecimatorTC(unittest.TestCase):
     def _select(self, xs, ys, xmin=0.0, xmax=1.0, **kw):
         kept = pilot.RPlotDecimator().select(_series(xs, ys), xmin, xmax,
                                              self.COLUMNS, **kw)
-        return kept.ndarray.tolist()
+        return kept.tolist()
 
     @staticmethod
     def _m4(column, ys, drawable):

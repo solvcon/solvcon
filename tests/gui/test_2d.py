@@ -325,7 +325,7 @@ class R2DWidgetNodeMoveTC(NodeEditTB, unittest.TestCase):
         nodes = self.widget.selectedNodes
         self.assertIsInstance(nodes, solvcon.PointPadFp64)
         self.assertEqual(nodes.ndim, 2)
-        return nodes.pack_array().ndarray.tolist()
+        return nodes.pack_array().tolist()
 
     def _handle(self):
         h = self.widget.selectedHandle
