@@ -526,7 +526,7 @@ class TrianglePadTB(testing.TestBase):
         self.assertEqual(strided[1], tp3d[3])
 
         flipped = tp3d[::-1]
-        self.assertEqual(flipped.x0.ndarray.tolist(), [27, 18, 9, 0])
+        self.assertEqual(flipped.x0.tolist(), [27, 18, 9, 0])
 
         negative = tp3d[-2:-1]
         self.assertEqual(len(negative), 1)

@@ -2831,7 +2831,7 @@ class SimpleArrayCalculatorsTC(unittest.TestCase):
         # difference that must stay negative needs a signed receiver.
         ndata = np.array([5, 3, 9], dtype='uint64')
         sarr = solvcon.SimpleArrayUint64(array=ndata)
-        self.assertEqual(sarr.diff().ndarray.tolist(), [2**64 - 2, 6])
+        self.assertEqual(sarr.diff().tolist(), [2**64 - 2, 6])
         np.testing.assert_array_equal(sarr.diff().ndarray, np.diff(ndata))
 
     def test_diff_signed_wraps_at_the_boundary(self):
@@ -2841,13 +2841,12 @@ class SimpleArrayCalculatorsTC(unittest.TestCase):
         # undefined.
         ndata = np.array([-2**63, 2**63 - 1], dtype='int64')
         sarr = solvcon.SimpleArrayInt64(array=ndata)
-        self.assertEqual(sarr.diff().ndarray.tolist(), [-1])
+        self.assertEqual(sarr.diff().tolist(), [-1])
 
     def test_cumsum_signed_wraps_at_the_boundary(self):
         ndata = np.array([2**63 - 1, 1], dtype='int64')
         sarr = solvcon.SimpleArrayInt64(array=ndata)
-        self.assertEqual(sarr.cumsum().ndarray.tolist(),
-                         [2**63 - 1, -2**63])
+        self.assertEqual(sarr.cumsum().tolist(), [2**63 - 1, -2**63])
 
     def test_cumsum_unsigned_wraps(self):
         # The running total is accumulated in the element type and wraps
@@ -2855,7 +2854,7 @@ class SimpleArrayCalculatorsTC(unittest.TestCase):
         # array to the platform integer and answer 300 here.
         ndata = np.array([200, 100], dtype='uint8')
         sarr = solvcon.SimpleArrayUint8(array=ndata)
-        self.assertEqual(sarr.cumsum().ndarray.tolist(), [200, 44])
+        self.assertEqual(sarr.cumsum().tolist(), [200, 44])
         np.testing.assert_array_equal(sarr.cumsum().ndarray,
                                       np.cumsum(ndata, dtype='uint8'))
 
@@ -2876,8 +2875,7 @@ class SimpleArrayCalculatorsTC(unittest.TestCase):
         # numpy would count the true elements instead.
         ndata = np.array([False, True, False, False], dtype='bool')
         sarr = solvcon.SimpleArrayBool(array=ndata)
-        self.assertEqual(sarr.cumsum().ndarray.tolist(),
-                         [False, True, True, True])
+        self.assertEqual(sarr.cumsum().tolist(), [False, True, True, True])
 
     def test_diff_cumsum_reject_multi_dimension(self):
         sarr = solvcon.SimpleArrayFloat64(
@@ -2906,9 +2904,8 @@ class SimpleArrayCalculatorsTC(unittest.TestCase):
         ndata = np.array([1.0, 2.0, 4.0, 8.0], dtype='float64')
         sarr = solvcon.SimpleArrayFloat64(array=ndata)
         sarr.nghost = 2
-        self.assertEqual(sarr.diff().ndarray.tolist(), [1.0, 2.0, 4.0])
-        self.assertEqual(sarr.cumsum().ndarray.tolist(),
-                         [1.0, 3.0, 7.0, 15.0])
+        self.assertEqual(sarr.diff().tolist(), [1.0, 2.0, 4.0])
+        self.assertEqual(sarr.cumsum().tolist(), [1.0, 3.0, 7.0, 15.0])
 
     def test_cumsum_of_diff_rebuilds_the_signal(self):
         # The two are inverse, which is what lets a time-series kernel
@@ -6630,7 +6627,7 @@ class SimpleCollectorTC(unittest.TestCase):
 
         empty = ct.as_array()
         self.assertEqual((0,), empty.shape)
-        self.assertEqual([], empty.ndarray.tolist())
+        self.assertEqual([], empty.tolist())
         self.assertEqual(old_capacity, ct.capacity)
 
         # Collector can be reused after clear.
@@ -6640,7 +6637,7 @@ class SimpleCollectorTC(unittest.TestCase):
 
         reused = ct.as_array()
         self.assertEqual((1,), reused.shape)
-        self.assertEqual([42.0], reused.ndarray.tolist())
+        self.assertEqual([42.0], reused.tolist())
         self.assertTrue(np.shares_memory(arr.ndarray, reused.ndarray))
         self.assertEqual((0,), empty.shape)
 
@@ -6659,11 +6656,11 @@ class SimpleCollectorTC(unittest.TestCase):
                 result = collector.as_array()
 
                 self.assertEqual((length,), result.shape)
-                self.assertEqual(list(range(length)), result.ndarray.tolist())
+                self.assertEqual(list(range(length)), result.tolist())
                 self.assertEqual(alignment, result.alignment)
                 self.assertEqual(4, collector.capacity)
                 self.assertEqual((4,), original.shape)
-                self.assertEqual(list(range(4)), original.ndarray.tolist())
+                self.assertEqual(list(range(4)), original.tolist())
                 if length:
                     self.assertTrue(np.shares_memory(
                         original.ndarray, result.ndarray))

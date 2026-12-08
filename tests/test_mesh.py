@@ -185,7 +185,7 @@ class StaticMeshTC(unittest.TestCase):
         self.assertEqual((mh.nbound, 3), mh.bndfcs.shape)
         self.assertEqual(
             [[1, 0, -1], [3, 0, -1], [5, 0, -1]],
-            mh.bndfcs.ndarray.tolist()
+            mh.bndfcs.tolist()
         )
 
         # Build ghost data.
@@ -248,7 +248,7 @@ class StaticMeshTC(unittest.TestCase):
         self.assertEqual((mh.nbound, 3), mh.bndfcs.shape)
         self.assertEqual(
             [[0, 0, -1], [1, 0, -1], [2, 0, -1], [3, 0, -1]],
-            mh.bndfcs.ndarray.tolist()
+            mh.bndfcs.tolist()
         )
 
         # Build ghost data.
@@ -318,12 +318,11 @@ class StaticMeshBcTC(unittest.TestCase):
         # Column 1 carries the group index in attach order.
         self.assertEqual(
             [[1, 0, -1], [3, 1, -1], [5, 1, -1]],
-            mh.bndfcs.ndarray.tolist())
+            mh.bndfcs.tolist())
         # Column 1 of facn is back-filled with the bndfcs row; column 2
         # stays at its -1 idle value.
-        self.assertEqual([[1, 0, -1]], bottom.facn.ndarray.tolist())
-        self.assertEqual(
-            [[3, 1, -1], [5, 2, -1]], flank.facn.ndarray.tolist())
+        self.assertEqual([[1, 0, -1]], bottom.facn.tolist())
+        self.assertEqual([[3, 1, -1], [5, 2, -1]], flank.facn.tolist())
 
     def test_catch_all_collects_leftover(self):
         mh = self._make_mesh()
@@ -332,11 +331,10 @@ class StaticMeshBcTC(unittest.TestCase):
         self.assertEqual(2, mh.nbcs)
         leftover = mh.bc(1)
         self.assertEqual(solvcon.StaticMeshBc.NONAME, leftover.name)
-        self.assertEqual(
-            [[3, 1, -1], [5, 2, -1]], leftover.facn.ndarray.tolist())
+        self.assertEqual([[3, 1, -1], [5, 2, -1]], leftover.facn.tolist())
         self.assertEqual(
             [[1, 0, -1], [3, 1, -1], [5, 1, -1]],
-            mh.bndfcs.ndarray.tolist())
+            mh.bndfcs.tolist())
 
     def test_read_back(self):
         mh = self._make_mesh()

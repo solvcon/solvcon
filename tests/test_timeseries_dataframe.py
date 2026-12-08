@@ -344,7 +344,7 @@ class TimeSeriesDataFrameTC(unittest.TestCase):
 
         aligned, valid = frame.asof(times, values)
 
-        self.assertEqual(valid.ndarray.tolist(),
+        self.assertEqual(valid.tolist(),
                          [False, True, True, True, True, True, True])
         self.assertEqual(aligned.ndarray[valid.ndarray].tolist(),
                          [1.0, 1.0, 3.0, 3.0, 4.0, 4.0])
@@ -359,8 +359,8 @@ class TimeSeriesDataFrameTC(unittest.TestCase):
         aligned, valid = frame.asof(self._u64([]), self._f64([]))
 
         self.assertIs(type(aligned), sc.SimpleArrayFloat64)
-        self.assertEqual(aligned.ndarray.tolist(), [0.0, 0.0, 0.0])
-        self.assertEqual(valid.ndarray.tolist(), [False, False, False])
+        self.assertEqual(aligned.tolist(), [0.0, 0.0, 0.0])
+        self.assertEqual(valid.tolist(), [False, False, False])
 
     def test_asof_requires_sorted_indices(self):
         frame = dataframe.DataFrame.from_columns(
