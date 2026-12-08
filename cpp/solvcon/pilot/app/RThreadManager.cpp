@@ -102,6 +102,10 @@ std::optional<Error> catch_error(Call && call)
     {
         return Error{.kind = "exception", .message = error.what()};
     }
+    catch (...)
+    {
+        return Error{.kind = "exception", .message = "unknown C++ exception"};
+    }
 }
 
 /// Run @p call; an exception fails @p context unless it already has a result.
@@ -212,19 +216,15 @@ std::optional<Result> WorkflowContext::close()
 
 struct TaskContext::Impl
 {
-    Impl(WorkflowId workflow_id, CancellationToken token)
-        : workflow_id(workflow_id)
-        , token(std::move(token))
-    {
-    }
-
     WorkflowId workflow_id;
     CancellationToken token;
+    Reporter report;
     std::optional<Result> result;
+    std::thread::id thread_id = std::this_thread::get_id();
 }; /* end struct TaskContext::Impl */
 
-TaskContext::TaskContext(WorkflowId workflow_id, CancellationToken token)
-    : m_impl(std::make_shared<Impl>(workflow_id, std::move(token)))
+TaskContext::TaskContext(WorkflowId workflow_id, CancellationToken token, Reporter report)
+    : m_impl(std::make_shared<Impl>(workflow_id, std::move(token), std::move(report)))
 {
 }
 
@@ -232,8 +232,26 @@ WorkflowId TaskContext::workflow_id() const { return m_impl->workflow_id; }
 
 CancellationToken TaskContext::cancellation() const { return m_impl->token; }
 
+void TaskContext::require_task_thread() const
+{
+    if (std::this_thread::get_id() != m_impl->thread_id)
+    {
+        throw std::logic_error("TaskContext must run on its task thread");
+    }
+}
+
+void TaskContext::progress(std::optional<double> fraction, std::string message)
+{
+    require_task_thread();
+    if (m_impl->report && !m_impl->result && !m_impl->token.is_cancelled())
+    {
+        m_impl->report(fraction, std::move(message));
+    }
+}
+
 bool TaskContext::finish(Result result)
 {
+    require_task_thread();
     if (m_impl->result)
     {
         return false;
@@ -242,7 +260,11 @@ bool TaskContext::finish(Result result)
     return true;
 }
 
-std::optional<Result> TaskContext::take_result() { return std::exchange(m_impl->result, std::nullopt); }
+std::optional<Result> TaskContext::take_result()
+{
+    m_impl->report = nullptr;
+    return std::exchange(m_impl->result, std::nullopt);
+}
 
 RWorkflowHandle::RWorkflowHandle(WorkflowId workflow_id, std::shared_ptr<CancellationToken::Flag> flag, RThreadManager & manager, QObject * owner)
     : QObject(owner)
@@ -269,6 +291,22 @@ void RWorkflowHandle::onStateChanged(StateCallback callback)
 {
     require_qt_thread(*this, "on_state_changed");
     m_on_state_changed = std::move(callback);
+}
+
+void RWorkflowHandle::onProgress(ProgressCallback callback)
+{
+    require_qt_thread(*this, "on_progress");
+    m_on_progress = callback ? std::make_shared<ProgressCallback>(std::move(callback)) : nullptr;
+}
+
+void RWorkflowHandle::deliverProgress(Progress const & progress)
+{
+    if (m_state == WorkflowState::Running && m_on_progress)
+    {
+        // The callback can replace itself or destroy the owner.
+        auto const callback = m_on_progress;
+        (*callback)(progress);
+    }
 }
 
 void RWorkflowHandle::onFinished(ResultCallback callback)
@@ -350,7 +388,7 @@ struct RThreadManager::Scheduler
     void start();
     void push(std::unique_ptr<Job> job);
     /// Cancel queued jobs and join; a running job delays the join until it returns.
-    void stop();
+    std::optional<Error> stop();
     void loop();
 
     /// A factory or open() error emits startupFailed() and keeps the empty state.
@@ -365,6 +403,7 @@ struct RThreadManager::Scheduler
     std::deque<std::unique_ptr<Job>> m_queue;
     bool m_stopping = false;
     bool m_exited = false;
+    std::optional<Error> m_close_error;
     std::jthread m_thread;
 }; /* end struct RThreadManager::Scheduler */
 
@@ -391,7 +430,7 @@ void RThreadManager::Scheduler::push(std::unique_ptr<Job> job)
     m_condition.notify_one();
 }
 
-void RThreadManager::Scheduler::stop()
+std::optional<Error> RThreadManager::Scheduler::stop()
 {
     {
         std::scoped_lock const lock(m_mutex);
@@ -403,6 +442,7 @@ void RThreadManager::Scheduler::stop()
     {
         m_thread.join();
     }
+    return std::exchange(m_close_error, std::nullopt);
 }
 
 void RThreadManager::Scheduler::loop()
@@ -433,7 +473,8 @@ void RThreadManager::Scheduler::loop()
     }
     m_exited = true;
     lock.unlock();
-    m_state->close();
+    m_close_error = catch_error([this]()
+                                { m_state->close(); });
     m_state.reset();
     if (m_on_stopped)
     {
@@ -595,10 +636,11 @@ struct RThreadManager::Impl::CompletionJob
 struct RThreadManager::Impl::TaskJob
     : Scheduler::Job
 {
-    TaskJob(Impl & impl, WorkflowContext const & workflow, std::unique_ptr<Task> task, ResultCallback on_completed)
+    TaskJob(Impl & impl, WorkflowEntry const & entry, std::unique_ptr<Task> task, ResultCallback on_completed)
         : m_impl(impl)
-        , m_workflow_id(workflow.workflow_id())
-        , m_token(workflow.cancellation())
+        , m_workflow_id(entry.context.workflow_id())
+        , m_token(entry.context.cancellation())
+        , m_handle(entry.handle)
         , m_task(std::move(task))
         , m_on_completed(std::move(on_completed))
     {
@@ -611,13 +653,20 @@ struct RThreadManager::Impl::TaskJob
     Impl & m_impl;
     WorkflowId m_workflow_id;
     CancellationToken m_token;
+    QPointer<RWorkflowHandle> m_handle;
     std::unique_ptr<Task> m_task;
     ResultCallback m_on_completed;
 }; /* end struct RThreadManager::Impl::TaskJob */
 
 void RThreadManager::Impl::TaskJob::run(ThreadState & state)
 {
-    TaskContext context(m_workflow_id, std::move(m_token));
+    auto report = [this](std::optional<double> fraction, std::string message)
+    {
+        Progress update{.task = m_task->name(), .fraction = fraction, .message = std::move(message)};
+        m_impl.post(m_handle, [update = std::move(update)](RWorkflowHandle & handle)
+                    { handle.deliverProgress(update); });
+    };
+    TaskContext context(m_workflow_id, std::move(m_token), std::move(report));
     finish_on_error(context, [this, &context, &state]()
                     { m_task->execute(context, state); });
     std::optional<Result> result = context.take_result();
@@ -694,7 +743,7 @@ void RThreadManager::Impl::dispatch(WorkflowEntry & entry)
             continue;
         }
         scheduler->push(std::make_unique<TaskJob>(
-            *this, entry.context, std::move(submission.task), std::move(submission.on_completed)));
+            *this, entry, std::move(submission.task), std::move(submission.on_completed)));
     }
 }
 
@@ -799,7 +848,14 @@ void RThreadManager::shutdown()
     // Only the Qt thread changes m_task_threads, so no lock is needed to walk it here.
     for (auto & [name, scheduler] : m_impl->m_task_threads)
     {
-        scheduler->stop();
+        if (auto error = scheduler->stop())
+        {
+            qWarning("Pilot thread %s failed to close: %s: %s",
+                     name.c_str(),
+                     error->kind.c_str(),
+                     error->message.c_str());
+            emit shutdownFailed(std::move(*error));
+        }
     }
     m_impl->m_workflow_thread.stop();
     emit stopped();
@@ -818,6 +874,13 @@ PythonTask::PythonTask(pybind11::object task)
 }
 
 PythonTask::~PythonTask() { discard_python_object(m_task); }
+
+std::string PythonTask::name() const
+{
+    pybind11::gil_scoped_acquire const gil;
+    auto const name = pybind11::getattr(m_task, "name", pybind11::none());
+    return (pybind11::isinstance<pybind11::str>(name) ? name : pybind11::type::of(m_task).attr("__name__")).cast<std::string>();
+}
 
 void PythonTask::execute(TaskContext & context, ThreadState & state)
 {
@@ -840,7 +903,11 @@ void PythonThreadState::open()
     m_state.attr("open")();
 }
 
-void PythonThreadState::close() { call_python(m_state, "close"); }
+void PythonThreadState::close()
+{
+    pybind11::gil_scoped_acquire const gil;
+    m_state.attr("close")();
+}
 
 PythonWorkflow::PythonWorkflow(pybind11::object workflow)
     : m_workflow(std::move(workflow))
