@@ -1445,6 +1445,78 @@ class WorldMovePointsRetypeTC(unittest.TestCase):
                 (self.w.segment(i) for i in range(self.w.nsegment))]
 
 
+class WorldDuplicateShapeTC(unittest.TestCase):
+    """duplicate_shape: a moved copy of a shape as it stands, with undo."""
+
+    def setUp(self):
+        self.w = solvcon.WorldFp64()
+
+    def corners(self, sid):
+        return [(round(c.x, 9), round(c.y, 9))
+                for c in self.w.shape_obb(sid).corners()]
+
+    def test_the_copy_is_moved_and_the_source_stays(self):
+        sid = self.w.add_rectangle(-2, -1, 2, 1)
+        copy = self.w.duplicate_shape(sid, 10, -5)
+        self.assertNotEqual(copy, sid)
+        self.assertEqual(self.w.nshape, 2)
+        self.assertEqual(self.w.nsegment, 8)
+        self.assertEqual(self.w.shape_type_of(copy), "rectangle")
+        self.assertEqual(self.corners(sid),
+                         [(-2, 1), (2, 1), (2, -1), (-2, -1)])
+        self.assertEqual(self.corners(copy),
+                         [(8, -4), (12, -4), (12, -6), (8, -6)])
+        # The copy owns its own segments: moving it leaves the source.
+        self.w.translate_shape(copy, 1, 0)
+        self.assertEqual(self.corners(sid)[0], (-2, 1))
+
+    def test_a_turned_shape_copies_its_turned_box(self):
+        sid = self.w.add_rectangle(-2, -1, 2, 1)
+        self.w.rotate_shape(sid, math.pi / 4, 0.0, 0.0)
+        copy = self.w.duplicate_shape(sid, 3, 0)
+        self.assertEqual(self.corners(copy),
+                         [(round(x + 3, 9), y)
+                          for x, y in self.corners(sid)])
+
+    def test_the_copy_keeps_the_style_and_goes_on_top(self):
+        sid = self.w.add_ellipse(0, 0, 2, 1)
+        other = self.w.add_line(0, 0, 1, 1)
+        self.w.set_shape_style(sid, stroke_color=0x3D2B1FFF,
+                               fill_color=0xFFFFFFFF, dash="dot")
+        copy = self.w.duplicate_shape(sid, 1, 1)
+        self.assertEqual(self.w.shape_style(copy), self.w.shape_style(sid))
+        self.assertEqual(self.w.draw_order(), [sid, other, copy])
+        center = self.w.shape_obb(copy).center
+        self.assertAlmostEqual(center.x, 1)
+        self.assertAlmostEqual(center.y, 1)
+
+    def test_a_polygon_copies_its_rings(self):
+        outer = [[0, 0], [4, 0], [4, 4], [0, 4]]
+        hole = [[1, 2], [2, 2], [2, 1], [1, 1]]
+        sid = self.w.add_polygon_rings([outer, hole])
+        copy = self.w.duplicate_shape(sid, 10, 0)
+        rings = self.w.shape_rings(copy)
+        self.assertEqual([r["role"] for r in rings], ["outer", "hole"])
+        self.assertEqual([list(v) for v in rings[1]["vertices"]],
+                         [[x + 10, y] for x, y in hole])
+
+    def test_undo_removes_the_copy_and_redo_restores_it(self):
+        sid = self.w.add_circle(0, 0, 1)
+        copy = self.w.duplicate_shape(sid, 2, 0)
+        self.w.undo()
+        self.assertFalse(self.w.shape_is_live(copy))
+        self.assertTrue(self.w.shape_is_live(sid))
+        self.w.redo()
+        self.assertEqual(self.w.shape_type_of(copy), "circle")
+        self.assertEqual(self.corners(copy)[0], (1, 1))
+
+    def test_a_dead_shape_cannot_be_copied(self):
+        sid = self.w.add_line(0, 0, 1, 1)
+        self.w.remove_shape(sid)
+        with self.assertRaises(ValueError):
+            self.w.duplicate_shape(sid)
+
+
 class WorldShapeStyleTC(unittest.TestCase):
     """set_shape_style: how the canvas draws a shape, with undo."""
 

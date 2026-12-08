@@ -654,6 +654,14 @@ public:
     void translate_shape(int32_t shape_id, value_type dx, value_type dy);
 
     /**
+     * Add a copy of a shape moved by (dx, dy) on top of the draw order and
+     * return its id. The copy takes the geometry as it stands, with the
+     * type, oriented bounding box, and style, so a turned or point-edited
+     * shape copies as it looks. Undo removes the copy.
+     */
+    int32_t duplicate_shape(int32_t shape_id, value_type dx, value_type dy);
+
+    /**
      * Rotate all segments and curves belonging to a shape by `angle`
      * radians (counter-clockwise in world space) about the pivot (cx, cy).
      */
@@ -1410,6 +1418,55 @@ void World<T>::translate_shape(int32_t shape_id, value_type dx, value_type dy)
     }
     apply_translate(shape_id, dx, dy);
     record_op({.op = ShapeOp::TRANSLATE, .shape_id = shape_id, .dx = dx, .dy = dy});
+}
+
+template <typename T>
+int32_t World<T>::duplicate_shape(int32_t shape_id, value_type dx, value_type dy)
+{
+    // Copy the record, since appending to the registries may move it.
+    ShapeRecord const src = find_shape_or_throw(shape_id);
+
+    size_t const segment_offset = m_segments->size();
+    for (size_t i = 0; i < src.segment_count; ++i)
+    {
+        m_segments->append(m_segments->get(src.segment_offset + i));
+        size_t const idx = segment_offset + i;
+        m_segments->x0(idx) += dx;
+        m_segments->y0(idx) += dy;
+        m_segments->x1(idx) += dx;
+        m_segments->y1(idx) += dy;
+    }
+    size_t const curve_offset = m_curves->size();
+    for (size_t i = 0; i < src.curve_count; ++i)
+    {
+        m_curves->append(m_curves->get(src.curve_offset + i));
+        size_t const idx = curve_offset + i;
+        m_curves->x0(idx) += dx;
+        m_curves->y0(idx) += dy;
+        m_curves->x1(idx) += dx;
+        m_curves->y1(idx) += dy;
+        m_curves->x2(idx) += dx;
+        m_curves->y2(idx) += dy;
+        m_curves->x3(idx) += dx;
+        m_curves->y3(idx) += dy;
+    }
+    size_t const ring_offset = m_ring_registry.size();
+    for (size_t r = 0; r < src.ring_count; ++r)
+    {
+        RingEntry ring = m_ring_registry[src.ring_offset + r];
+        ring.segment_offset = segment_offset + (ring.segment_offset - src.segment_offset);
+        m_ring_registry.push_back(ring);
+    }
+
+    int32_t const copy_id = register_shape(
+        src.type, segment_offset, src.segment_count, curve_offset, src.curve_count, ring_offset, src.ring_count, src.ring_ndim);
+    // The new record starts axis-aligned and in the default style; take the
+    // source's turned box and style instead.
+    ShapeRecord & rec = m_shape_registry[static_cast<size_t>(copy_id)];
+    rec.obb = src.obb;
+    rec.obb.translate(dx, dy);
+    rec.style = src.style;
+    return copy_id;
 }
 
 template <typename T>

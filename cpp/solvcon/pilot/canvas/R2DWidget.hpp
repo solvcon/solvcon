@@ -76,6 +76,13 @@ public:
     void setSelectedShape(int32_t shape_id);
 
     /**
+     * Copy the selected shape a short step down and to the right on screen
+     * and select the copy, returning its id. Returns -1 and does nothing
+     * without a selection or while a drag is under way.
+     */
+    int32_t duplicateSelection();
+
+    /**
      * Id of the shape shown in node-edit mode with its nodes and handles, or
      * -1 when the mode is off. Double-click or Enter on a shape enters it; Esc
      * or a click outside the shape leaves it.

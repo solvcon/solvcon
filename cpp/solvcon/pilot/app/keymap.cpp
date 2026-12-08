@@ -21,6 +21,7 @@ std::vector<ShortcutBinding> sharedSeed()
     return {
         {ShortcutCommand::Undo, StandardAction::Undo, ShortcutContext::Window},
         {ShortcutCommand::Redo, StandardAction::Redo, ShortcutContext::Window},
+        {ShortcutCommand::Duplicate, KeyChord{KeyMod::Primary, Key::D}, ShortcutContext::Window},
         {ShortcutCommand::CameraReset, KeyChord{KeyMod::None, Key::Escape}, ShortcutContext::Widget},
         {ShortcutCommand::Close,
          KeyChord{KeyMod::Primary, Key::W},
@@ -91,6 +92,8 @@ std::string_view commandId(ShortcutCommand command)
         return "edit.undo";
     case ShortcutCommand::Redo:
         return "edit.redo";
+    case ShortcutCommand::Duplicate:
+        return "edit.duplicate";
     case ShortcutCommand::CameraReset:
         return "camera.reset";
     case ShortcutCommand::Close:

@@ -225,6 +225,12 @@ WrapWorld<T> & WrapWorld<T>::wrap_management()
             py::arg("dx"),
             py::arg("dy"))
         .def(
+            "duplicate_shape",
+            &wrapped_type::duplicate_shape,
+            py::arg("shape_id"),
+            py::arg("dx") = 0.0,
+            py::arg("dy") = 0.0)
+        .def(
             "rotate_shape",
             &wrapped_type::rotate_shape,
             py::arg("shape_id"),

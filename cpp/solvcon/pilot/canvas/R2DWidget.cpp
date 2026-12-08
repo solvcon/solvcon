@@ -80,6 +80,9 @@ constexpr double HANDLE_CURSOR_STEP = 0.05;
 constexpr double NUDGE_PX = 1.0;
 constexpr double NUDGE_SHIFT_PX = 10.0;
 
+// How far a duplicate lands down and to the right of its source, in screen pixels.
+constexpr double DUPLICATE_OFFSET_PX = 10.0;
+
 // A selection box side shorter than this on screen is flat, as a line's is.
 constexpr double FLAT_BOX_PX = 1.0;
 
@@ -1268,6 +1271,20 @@ void R2DWidget::nudgeSelection(int key, bool far)
     m_world->translate_shape(m_selected, dx, dy);
     m_world->end_operation();
     update();
+}
+
+int32_t R2DWidget::duplicateSelection()
+{
+    if (!hasHandles() || m_drag != EditDrag::None)
+    {
+        return -1;
+    }
+    double const step = DUPLICATE_OFFSET_PX / m_view.zoom();
+    // World y points up while the screen's points down.
+    int32_t const copy = m_world->duplicate_shape(m_selected, step, -step);
+    setSelectedShape(copy);
+    update();
+    return copy;
 }
 
 void R2DWidget::resizeEvent(QResizeEvent * event)

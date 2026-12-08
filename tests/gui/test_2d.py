@@ -296,6 +296,25 @@ class R2DWidgetSelectToolTC(unittest.TestCase):
         self.world.undo()
         self.assertFalse(self.world.shape_is_live(self.sid))
 
+    def test_duplicate_selects_a_copy_down_and_right(self):
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        self.mgr.menu_model.action("edit.duplicate").trigger()
+        copy = self.widget.selectedShape
+        self.assertNotEqual(copy, self.sid)
+        self.assertEqual(self.world.nshape, 2)
+        # Ten screen pixels are 0.5 at zoom 20; down on screen is -y.
+        c = self.world.shape_obb(copy).center
+        self.assertEqual((round(c.x, 9), round(c.y, 9)), (0.5, -0.5))
+        self.assertEqual(self._center(), (0, 0))
+        self.world.undo()
+        self.assertFalse(self.world.shape_is_live(copy))
+
+    def test_duplicate_copies_nothing_without_a_selection(self):
+        self.mgr.menu_model.action("edit.duplicate").trigger()
+        self.assertEqual(self.world.nshape, 1)
+        self.assertEqual(self.widget.duplicateSelection(), -1)
+
     def test_a_selected_line_shows_its_own_stroke(self):
         # A line's box is flat, so its outline would lie on the line and
         # paint the selection color over the stroke.
