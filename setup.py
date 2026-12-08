@@ -73,6 +73,7 @@ def main():
             'solvcon.apps.meshtool',
             'solvcon.apps.obsrefl',
             'solvcon.apps.shocktube',
+            'solvcon.apps.yamanote',
             'solvcon.benchmark',
             'solvcon.mesh',
             'solvcon.multidim',
