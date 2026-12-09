@@ -105,6 +105,12 @@ void wrap_thread_manager(pybind11::module & mod)
         .def_readonly("kind", &Error::kind)
         .def_readonly("message", &Error::message);
 
+    py::class_<Progress>(mod, "Progress")
+        .def(py::init<std::string, std::optional<double>, std::string>(), py::arg("task"), py::arg("fraction"), py::arg("message") = "")
+        .def_readonly("task", &Progress::task)
+        .def_readonly("fraction", &Progress::fraction)
+        .def_readonly("message", &Progress::message);
+
     py::class_<Succeeded>(mod, "Succeeded")
         .def(
             py::init([](py::object result)
@@ -124,6 +130,7 @@ void wrap_thread_manager(pybind11::module & mod)
     py::class_<TaskContext>(mod, "TaskContext")
         .def_property_readonly("workflow_id", &TaskContext::workflow_id)
         .def_property_readonly("cancellation", &TaskContext::cancellation)
+        .def("progress", &TaskContext::progress, py::arg("fraction"), py::arg("message") = "")
         .def("finish", &TaskContext::finish, py::arg("result"));
 
     py::class_<WorkflowContext>(mod, "WorkflowContext")
@@ -153,6 +160,11 @@ void wrap_thread_manager(pybind11::module & mod)
             { self.onStateChanged(gil_callback<WorkflowState>(std::move(callback))); },
             py::arg("callback"))
         .def(
+            "on_progress",
+            [](RWorkflowHandle & self, py::function callback)
+            { self.onProgress(gil_callback<Progress>(std::move(callback))); },
+            py::arg("callback"))
+        .def(
             "on_finished",
             [](RWorkflowHandle & self, py::function callback)
             { self.onFinished(gil_callback<Result>(std::move(callback))); },
@@ -170,6 +182,11 @@ void wrap_thread_manager(pybind11::module & mod)
             "on_startup_failed",
             [](RThreadManager & self, py::function callback)
             { QObject::connect(&self, &RThreadManager::startupFailed, &self, gil_callback<Error>(std::move(callback))); },
+            py::arg("callback"))
+        .def(
+            "on_shutdown_failed",
+            [](RThreadManager & self, py::function callback)
+            { QObject::connect(&self, &RThreadManager::shutdownFailed, &self, gil_callback<Error>(std::move(callback))); },
             py::arg("callback"))
         .def(
             "submit",

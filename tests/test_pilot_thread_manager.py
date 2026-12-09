@@ -20,7 +20,7 @@ if pilot.enable:
 
     from solvcon.pilot import RManager
     from solvcon.pilot._thread_manager import (
-        CancellationToken, Cancelled, Error, Failed, Succeeded, Task,
+        CancellationToken, Cancelled, Error, Failed, Progress, Succeeded, Task,
         ThreadState, Workflow, WorkflowState)
 else:
     Task = ThreadState = Workflow = object
@@ -165,12 +165,28 @@ class TaskWorkflow(Workflow):
         self.cancel_thread_id = threading.get_ident()
 
 
+class ProgressTask(Task):
+    name = 'read'
+
+    def __init__(self, gate=None):
+        self.gate = gate
+
+    def execute(self, context, state):
+        context.progress(None, 'opening')
+        if self.gate is not None and not self.gate.wait(5):
+            raise TimeoutError('waiting for the owner')
+        context.progress(0.5)
+        context.finish(Succeeded())
+        context.progress(1.0, 'after finish')
+
+
 class PollingTask(Task):
 
     def __init__(self, started):
         self.started = started
 
     def execute(self, context, state):
+        context.progress(None, 'started')
         self.started.set()
         token = context.cancellation
         self.assertion = isinstance(token, CancellationToken)
@@ -186,8 +202,26 @@ class PollingTask(Task):
 def test_thread_manager_shutdown_helper():
     app = QApplication.instance() or QApplication([])
     owner = QObject()
+    manager = RManager.instance.thread_manager
+    qt_thread = threading.get_ident()
+
+    class BrokenClose(ThreadState):
+        def __init__(self, name):
+            self.name = name
+
+        def close(self):
+            raise ValueError(self.name)
+
+    def report(error):
+        where = 'Qt' if threading.get_ident() == qt_thread else 'worker'
+        print(f'{where} shutdown: {error.kind}: {error.message}', flush=True)
+
+    if os.environ.get('SOLVCON_THREAD_SHUTDOWN_REPORT') == '1':
+        manager.on_shutdown_failed(report)
+    for name in ('first', 'second'):
+        manager.register_thread(name, functools.partial(BrokenClose, name))
     for _ in range(20):
-        RManager.instance.thread_manager.submit(SlowWorkflow(), owner=owner)
+        manager.submit(SlowWorkflow(), owner=owner)
     app.processEvents()
 
 
@@ -391,6 +425,87 @@ class ThreadManagerTC(unittest.TestCase):
             sorted(r.result for r in result.result), ['a', 'b'])
         self.assertEqual(len({tid for _, tid in log}), 2)
 
+    def test_progress_reaches_owner_while_task_runs(self):
+        self.manager.register_thread('alpha')
+        gate = threading.Event()
+        handle = self.manager.submit(
+            TaskWorkflow([('alpha', ProgressTask(gate))]), owner=self.owner)
+        events = []
+        qt_thread = threading.get_ident()
+
+        def on_progress(update):
+            events.append((update, threading.get_ident(), handle.state))
+            gate.set()
+
+        handle.on_progress(on_progress)
+        handle.on_finished(events.append)
+        self.wait_for(lambda: handle.state == WorkflowState.FINISHED)
+        *reports, result = events
+        for update, thread, state in reports:
+            self.assertIsInstance(update, Progress)
+            self.assertEqual(thread, qt_thread)
+            self.assertEqual(state, WorkflowState.RUNNING)
+        self.assertEqual(
+            [(p.task, p.fraction, p.message) for p, _, _ in reports],
+            [('read', None, 'opening'), ('read', 0.5, '')])
+        self.assertIsInstance(result.result[0], Succeeded)
+
+    def test_progress_uses_class_name_for_an_unnamed_task(self):
+        task = ProgressTask()
+        task.name = None
+        self.manager.register_thread('alpha')
+        handle = self.manager.submit(
+            TaskWorkflow([('alpha', task)]), owner=self.owner)
+        updates = []
+        handle.on_progress(updates.append)
+        self.wait_for(lambda: handle.state == WorkflowState.FINISHED)
+        self.assertEqual([p.task for p in updates], ['ProgressTask'] * 2)
+
+    def test_task_context_rejects_updates_from_the_qt_thread(self):
+        class ReturnContext(Task):
+            def execute(self, context, state):
+                context.finish(Succeeded(context))
+
+        self.manager.register_thread('alpha')
+        _, result = self.run_workflow(
+            TaskWorkflow([('alpha', ReturnContext())]))
+        context = result.result[0].result
+        with self.assertRaisesRegex(RuntimeError, 'task thread'):
+            context.progress(0.5)
+        with self.assertRaisesRegex(RuntimeError, 'task thread'):
+            context.finish(Succeeded())
+
+    def test_cancellation_drops_queued_progress(self):
+        self.manager.register_thread('alpha')
+        started = threading.Event()
+        handle = self.manager.submit(
+            TaskWorkflow([('alpha', PollingTask(started))]), owner=self.owner)
+        updates = []
+        results = []
+        handle.on_progress(updates.append)
+        handle.on_finished(results.append)
+        self.assertTrue(started.wait(2))
+        self.assertTrue(handle.cancel())
+        self.wait_for(lambda: bool(results))
+        self.assertIsInstance(results[0], Cancelled)
+        self.assertEqual(updates, [])
+
+    def test_progress_callback_can_destroy_owner(self):
+        self.manager.register_thread('alpha')
+        owner = QObject()
+        workflow = TaskWorkflow([('alpha', ProgressTask())])
+        handle = self.manager.submit(workflow, owner=owner)
+        events = []
+
+        def close(update):
+            events.append(update.message)
+            shiboken6.delete(owner)
+
+        handle.on_progress(close)
+        handle.on_finished(events.append)
+        self.wait_for(lambda: bool(workflow.results) and bool(events))
+        self.assertEqual(events, ['opening'])
+
     def test_unregistered_thread_gives_failed(self):
         log = []
         workflow = TaskWorkflow([('nobody', RecordingTask('a', log))])
@@ -525,20 +640,27 @@ class ThreadManagerTC(unittest.TestCase):
                 'pilot', 'pilot.exe'):
             self.skipTest('requires the Pilot executable')
         env = os.environ.copy()
+        env['QT_FORCE_STDERR_LOGGING'] = '1'
         env['SOLVCON_THREAD_SHUTDOWN_HELPER'] = '1'
         env['PYTEST_OPTS'] = '-q -k test_thread_manager_shutdown_helper'
-        completed = subprocess.run(
-            [sys.executable, '--mode=pytest'],
-            capture_output=True,
-            env=env,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-        self.assertEqual(
-            completed.returncode,
-            0,
-            msg=completed.stdout + completed.stderr)
+        for subscribed in (False, True):
+            with self.subTest(subscribed=subscribed):
+                env['SOLVCON_THREAD_SHUTDOWN_REPORT'] = str(int(subscribed))
+                completed = subprocess.run(
+                    [sys.executable, '--mode=pytest'], capture_output=True,
+                    env=env, text=True, timeout=10, check=False)
+                self.assertEqual(completed.returncode, 0,
+                                 msg=completed.stdout + completed.stderr)
+                reports = [line for line in completed.stdout.splitlines()
+                           if ' shutdown: ' in line]
+                names = ('first', 'second')
+                self.assertCountEqual(reports, [
+                    f'Qt shutdown: ValueError: {name}'
+                    for name in names if subscribed])
+                for name in names:
+                    self.assertIn(
+                        f'Pilot thread {name} failed to close: '
+                        f'ValueError: {name}', completed.stderr)
 
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:

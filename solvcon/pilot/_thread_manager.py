@@ -12,8 +12,8 @@ queue.
 import abc
 
 from ._pilot_core import (
-    CancellationToken, Cancelled, Error, Failed, RThreadManager, Succeeded,
-    TaskContext, WorkflowContext, WorkflowHandle, WorkflowState)
+    CancellationToken, Cancelled, Error, Failed, Progress, RThreadManager,
+    Succeeded, TaskContext, WorkflowContext, WorkflowHandle, WorkflowState)
 
 
 class ThreadState:
@@ -44,6 +44,9 @@ class Task(abc.ABC):
         binding, or it blocks every other Python thread, including the Qt
         thread.
 
+        Call ``context.progress(fraction, message)`` on the task thread.
+        Use ``None`` for the fraction when the total is unknown.
+
         Check ``context.cancellation.is_cancelled()`` between chunks to
         stop early."""
 
@@ -68,6 +71,7 @@ __all__ = [
     'Cancelled',
     'Error',
     'Failed',
+    'Progress',
     'RThreadManager',
     'Succeeded',
     'Task',

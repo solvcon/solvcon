@@ -109,6 +109,7 @@ list_of_rmanager = [
 list_of_rthreadmanager = [
     'WorkflowState',
     'Error',
+    'Progress',
     'Succeeded',
     'Failed',
     'Cancelled',

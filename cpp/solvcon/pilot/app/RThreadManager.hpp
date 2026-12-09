@@ -47,6 +47,13 @@ struct Error
     std::string message;
 }; /* end struct Error */
 
+struct Progress
+{
+    std::string task;
+    std::optional<double> fraction;
+    std::string message;
+}; /* end struct Progress */
+
 /// Plain data safe to cross threads; a Python result enters as a shared PythonResult.
 struct Succeeded
 {
@@ -64,6 +71,7 @@ struct Cancelled
 
 using Result = std::variant<Succeeded, Failed, Cancelled>;
 using ResultCallback = std::function<void(Result)>;
+using ProgressCallback = std::function<void(Progress)>;
 using StateCallback = std::function<void(WorkflowState)>;
 
 class RThreadManager;
@@ -116,15 +124,18 @@ class TaskContext
 public:
     WorkflowId workflow_id() const;
     CancellationToken cancellation() const;
+    void progress(std::optional<double> fraction, std::string message = {});
     /// Return true only if this call completed the task; the completion callback then runs on the workflow thread.
     bool finish(Result result);
 
 private:
     friend class RThreadManager;
 
-    struct Impl; ///< Executed and destroyed on the workflow thread; carries only thread-transferable data.
+    using Reporter = std::function<void(std::optional<double>, std::string)>;
+    struct Impl;
 
-    TaskContext(WorkflowId workflow_id, CancellationToken token);
+    TaskContext(WorkflowId workflow_id, CancellationToken token, Reporter report);
+    void require_task_thread() const;
     std::optional<Result> take_result();
     std::shared_ptr<Impl> m_impl;
 }; /* end class TaskContext */
@@ -138,6 +149,7 @@ public:
     Task & operator=(Task const &) = delete;
     virtual ~Task() = default;
 
+    virtual std::string name() const { return {}; }
     /// Call TaskContext::finish() before returning; a task that returns without a result fails.
     virtual void execute(TaskContext & context, ThreadState & state) = 0;
 }; /* end class Task */
@@ -210,6 +222,7 @@ public:
      */
     bool cancel();
     void onStateChanged(StateCallback callback);
+    void onProgress(ProgressCallback callback);
     /// Runs once with the terminal result, also when registered after the result arrived.
     void onFinished(ResultCallback callback);
 
@@ -218,6 +231,7 @@ private:
     RWorkflowHandle(WorkflowId workflow_id, std::shared_ptr<CancellationToken::Flag> flag, RThreadManager & manager, QObject * owner);
     /// Ignore a state that does not advance, so a queued Running cannot undo Cancelling.
     void setState(WorkflowState state);
+    void deliverProgress(Progress const & progress);
     void deliver(Result result);
     /// Consume the completion callback, so a reentrant registration cannot run it twice.
     void flush();
@@ -227,6 +241,7 @@ private:
     QPointer<RThreadManager> m_manager;
     WorkflowState m_state = WorkflowState::Queued;
     StateCallback m_on_state_changed;
+    std::shared_ptr<ProgressCallback> m_on_progress;
     ResultCallback m_on_finished;
     std::optional<Result> m_result;
 }; /* end class RWorkflowHandle */
@@ -254,6 +269,7 @@ public:
 signals:
     void ready();
     void startupFailed(solvcon::Error error);
+    void shutdownFailed(solvcon::Error error);
     void stopped();
 
 private:
@@ -309,6 +325,7 @@ class SOLVCON_PYTHON_WRAPPER_VISIBILITY PythonTask
 public:
     explicit PythonTask(pybind11::object task);
     ~PythonTask() override;
+    std::string name() const override;
 
     /// An exception becomes Failed. The Python task receives the object of a PythonThreadState, or None.
     void execute(TaskContext & context, ThreadState & state) override;
