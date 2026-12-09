@@ -9,7 +9,7 @@
 #error "Python.h should not be included."
 #endif
 
-#include <solvcon/toggle/json.hpp>
+#include <solvcon/toggle/toggle.hpp>
 
 #include <cstdint>
 #include <string>

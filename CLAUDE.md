@@ -334,7 +334,8 @@ move that script into `contrib/ci/` as part of the change.
 solvcon includes an integrated runtime profiler:
 
 1. Enable with `SOLVCON_PROFILE=ON` during build
-2. Use `toggle.py` API to enable/disable profiling regions
+2. Mark a region with `CallProfilerProbe` and read the results through
+   `call_profiler` (`reset()`, `result()`)
 3. Run profiling scripts with `make pyprof`
 4. Results written to `profiling/results/`
 

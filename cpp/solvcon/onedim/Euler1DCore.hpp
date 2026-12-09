@@ -16,7 +16,6 @@
 #include <solvcon/base.hpp>
 #include <solvcon/math/math.hpp>
 #include <solvcon/buffer/buffer.hpp>
-#include <solvcon/toggle/toggle.hpp>
 #include <memory>
 
 namespace solvcon

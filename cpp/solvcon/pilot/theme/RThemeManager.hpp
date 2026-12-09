@@ -21,7 +21,7 @@
 
 #include <solvcon/pilot/theme/theme.hpp>
 #include <solvcon/pilot/theme/RThemeBackend.hpp>
-#include <solvcon/toggle/registry.hpp>
+#include <solvcon/toggle/toggle.hpp>
 
 #include <QColor>
 #include <QObject>

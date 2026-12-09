@@ -13,7 +13,6 @@
  */
 
 #include <solvcon/base.hpp>
-#include <solvcon/toggle/toggle.hpp>
 #include <solvcon/buffer/buffer.hpp>
 
 namespace solvcon

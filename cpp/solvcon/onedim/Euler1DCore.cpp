@@ -4,7 +4,6 @@
  */
 
 #include <solvcon/onedim/Euler1DCore.hpp>
-#include <solvcon/toggle/toggle.hpp>
 #include <cmath>
 
 namespace solvcon

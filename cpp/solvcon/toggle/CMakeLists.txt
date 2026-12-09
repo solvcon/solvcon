@@ -12,7 +12,6 @@ set(SOLVCON_TOGGLE_HEADERS
     CACHE FILEPATH "" FORCE)
 
 set(SOLVCON_TOGGLE_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/toggle.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/process.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/json.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/registry.cpp
@@ -24,7 +23,6 @@ set(SOLVCON_TOGGLE_PYMODHEADERS
 
 set(SOLVCON_TOGGLE_PYMODSOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/pymod/toggle_pymod.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/pymod/wrap_Toggle.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/pymod/wrap_ProcessInfo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/pymod/wrap_ToggleRegistry.cpp
     CACHE FILEPATH "" FORCE)
