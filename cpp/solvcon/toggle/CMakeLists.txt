@@ -6,12 +6,14 @@ cmake_minimum_required(VERSION 4.0.1)
 set(SOLVCON_TOGGLE_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/build_config.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/toggle.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/process.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/json.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/registry.hpp
     CACHE FILEPATH "" FORCE)
 
 set(SOLVCON_TOGGLE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/toggle.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/process.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/json.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/registry.cpp
     CACHE FILEPATH "" FORCE)
@@ -23,6 +25,7 @@ set(SOLVCON_TOGGLE_PYMODHEADERS
 set(SOLVCON_TOGGLE_PYMODSOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/pymod/toggle_pymod.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/pymod/wrap_Toggle.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/pymod/wrap_ProcessInfo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/pymod/wrap_ToggleRegistry.cpp
     CACHE FILEPATH "" FORCE)
 
