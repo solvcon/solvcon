@@ -50,7 +50,7 @@ class SettingBridge(QtCore.QObject):
         self._save = save and layer == 'user'
         self._reg = ToggleRegistry.instance if registry is None else registry
         self._tooltip = self._get_tooltip()
-        self._changed.connect(self._refresh, QtCore.Qt.QueuedConnection)
+        self._changed.connect(self._refresh, QtCore.Qt.AutoConnection)
         self._watch = self._reg.on_change(key, self._make_callback())
         widget.destroyed.connect(self._release)
         self._connect()

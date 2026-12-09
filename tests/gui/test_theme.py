@@ -8,7 +8,7 @@ import re
 import unittest
 
 import solvcon
-from solvcon import testing
+from solvcon import setting, testing
 
 try:
     from solvcon import pilot
@@ -119,6 +119,24 @@ class ThemeMenuTC(unittest.TestCase):
         # never disagrees with the applied palette.
         checked = group.checkedAction()
         self.assertEqual(checked.objectName(), "theme.mode_dark")
+
+    def test_menu_follows_a_higher_layer(self):
+        group = self.model.group("theme.mode")
+        with setting.override("pilot.theme.mode", "dark"):
+            self.assertEqual(group.checkedAction().objectName(),
+                             "theme.mode_dark")
+            # The click is saved for later but cannot win over the higher
+            # layer, so the radio and the palette stay dark and the tooltip
+            # says why.
+            light = self.model.action("theme.mode_light")
+            light.trigger()
+            self.assertEqual(self.mgr.theme_mode, "dark")
+            self.assertEqual(group.checkedAction().objectName(),
+                             "theme.mode_dark")
+            self.assertIn("test layer", light.toolTip())
+        self.assertEqual(self.mgr.theme_mode, "light")
+        self.assertEqual(group.checkedAction().objectName(),
+                         "theme.mode_light")
 
 
 @testing.requires_live_window

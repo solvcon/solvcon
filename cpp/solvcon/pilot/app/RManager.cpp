@@ -506,8 +506,7 @@ void RManager::setUpMenu()
     m_menuModel->menu("Window", 70);
 
     setUpEditMenuItems();
-    // The View > Theme menu is built in Python; keep only its sync here.
-    connectThemeMenuSync();
+    // The View > Theme menu is built in Python and bound to its settings.
     // Code for controlling camera is not exposed to Python yet.
     setUpCameraControllersMenuItems();
     setUpCameraMovementMenuItems();
@@ -536,31 +535,6 @@ void RManager::setUpEditMenuItems() const
 
     m_menuModel->place("Edit", undo_action, 10);
     m_menuModel->place("Edit", redo_action, 20);
-}
-
-void RManager::connectThemeMenuSync() const
-{
-    // The View > Theme menu is built from Python; the C++ side keeps only this
-    // one connection so the exclusive radios stay in step with the manager
-    // whenever the theme changes from outside the menu, a console set_theme()
-    // or an operating-system switch. The lookup is by object name, so it finds
-    // the Python-created actions once they are placed and does nothing before
-    // then. Parent the connection to the model so it dies with the menu.
-    QObject::connect(
-        m_themeManager,
-        &RThemeManager::themeChanged,
-        m_menuModel,
-        [this](ThemeVariant)
-        {
-            if (QAction * current = m_menuModel->action("theme.mode_" + m_themeManager->modeId()))
-            {
-                current->setChecked(true);
-            }
-            if (QAction * current = m_menuModel->action("theme.look_" + m_themeManager->lookId()))
-            {
-                current->setChecked(true);
-            }
-        });
 }
 
 void RManager::setUpCameraControllersMenuItems() const

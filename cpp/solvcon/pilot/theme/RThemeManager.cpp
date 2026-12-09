@@ -316,11 +316,10 @@ void RThemeManager::restorePersisted()
     reg.ensure_user_file_loaded();
     migrateIniTheme(reg);
     readEffective();
-    // The callback may run on any writer's thread, so hop to the UI thread.
     m_watch = reg.on_change("pilot.theme.", [this](ToggleChange const &)
                             { QMetaObject::invokeMethod(this, [this]()
                                                         { onRegistryChanged(); },
-                                                        Qt::QueuedConnection); });
+                                                        Qt::AutoConnection); });
 }
 
 void RThemeManager::readEffective()
