@@ -64,7 +64,9 @@ class ConfigPathTC(unittest.TestCase):
             os.path.join(self.XDG_HOME, "solvcon", Config.FILENAME))
 
     def test_falls_back_to_dot_config(self):
-        home = os.path.expanduser("~")
+        # HOME comes first even on Windows, where os.path.expanduser reads
+        # USERPROFILE instead, so a Git Bash shell keeps one directory.
+        home = os.environ.get("HOME") or os.environ.get("USERPROFILE", "")
         self.assertEqual(
             Config.config_home(),
             os.path.join(home, ".config", "solvcon"))

@@ -6,7 +6,14 @@ import json
 import os
 import random
 import tempfile
+import threading
+import time
 import unittest
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 import solvcon
 from solvcon import core, setting
@@ -413,6 +420,31 @@ class FileTC(unittest.TestCase):
         one.unset("pilot.theme.mode", layer="user")
         one.save_user_file()
         self.assertEqual(self._read()["settings"], {"app.demo.flag": True})
+
+    @unittest.skipIf(fcntl is None, "the file lock is POSIX only")
+    def test_write_during_a_save_reaches_the_next_save(self):
+        self._write({"format": 1, "settings": {}})
+        reg = _reg(_mode())
+        reg.load_user_file(self.path)
+        reg.set("pilot.theme.mode", "dark", layer="user")
+        # Hold the save at its file lock, after it has taken its snapshot of
+        # the dirty keys, and change the key meanwhile.
+        with open(self.path + ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            saver = threading.Thread(target=reg.save_user_file)
+            saver.start()
+            # Nothing signals that the save has reached the lock, so wait. A
+            # heavily loaded machine may need longer, and the test then fails
+            # spuriously.
+            time.sleep(0.3)
+            reg.set("pilot.theme.mode", "light", layer="user")
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        saver.join()
+        self.assertEqual(self._read()["settings"],
+                         {"pilot.theme.mode": "dark"})
+        reg.save_user_file()
+        self.assertEqual(self._read()["settings"],
+                         {"pilot.theme.mode": "light"})
 
     def test_bad_file_never_raises(self):
         self._write('{"format": 1, "settings": {"pilot.theme.mode": }')

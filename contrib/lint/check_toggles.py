@@ -13,7 +13,7 @@ enforces:
   owner.
 - A release or experiment key carries an expiry date, and no declaration is
   past its expiry date.
-- A retired key is past its removal date.
+- No retired key is past its removal date.
 - A key literal read, written, bound or watched in the sources matches a
   declaration or a family.
 

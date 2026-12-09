@@ -19,8 +19,6 @@
  * @ingroup group_core
  */
 
-#include <solvcon/toggle/toggle.hpp>
-
 #include <array>
 #include <atomic>
 #include <bit>
@@ -40,6 +38,25 @@
 
 namespace solvcon
 {
+
+/**
+ * Lifecycle category of a toggle (Fowler's feature-flag categories).
+ *
+ * The category enforces nothing by itself; it records the expected lifetime
+ * so a lint or test can flag, for example, a release toggle that outlived its
+ * feature. Ops and UI settings are long-lived; a release toggle is removed
+ * once its feature lands.
+ *
+ * @ingroup group_core
+ */
+enum class ToggleCategory : uint8_t
+{
+    Release,
+    Ops,
+    Experiment,
+    Preference,
+    Debug,
+}; /* end enum class ToggleCategory */
 
 /**
  * Value type of a setting.
@@ -529,6 +546,7 @@ private:
     std::optional<ToggleChange> apply_locked(Write const & write, bool lenient);
     // Run every check apply_locked runs, without changing anything.
     std::optional<std::string> check_write_locked(Write const & write);
+    std::optional<ToggleValue> user_value_locked(std::string const & key) const;
     static void recompute_locked(Entry & entry);
     static void store_register(Entry const & entry);
     void warn_locked(std::string const & key, std::string const & source, std::string const & message);
