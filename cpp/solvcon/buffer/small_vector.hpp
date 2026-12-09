@@ -17,8 +17,7 @@
 #include <vector>
 #include <algorithm>
 
-// TODO: Solve circular include between <solvcon/toggle/toggle.hpp> and SimpleArray class.
-// buffer/ (higher level) should depend on toggle/ (lower level).
+// RadixTree.hpp defines SOLVCON_PROFILE_SCOPE.
 #include <solvcon/profiling/RadixTree.hpp>
 
 namespace solvcon

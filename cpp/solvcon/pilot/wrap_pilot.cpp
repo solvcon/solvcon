@@ -15,6 +15,7 @@
 #include <solvcon/pilot/common/pyside.hpp>
 #include <solvcon/pilot/theme/RThemeManager.hpp>
 #include <solvcon/pilot/pilot.hpp>
+#include <solvcon/toggle/toggle.hpp>
 
 #include <optional>
 

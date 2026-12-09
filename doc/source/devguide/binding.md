@@ -350,7 +350,7 @@ OneTimeInitializer<toggle_pymod_tag>::me()
 void initialize_toggle(pybind11::module & mod)
 {
     auto initialize_impl = [](pybind11::module & mod)
-    { wrap_Toggle(mod); };
+    { wrap_ToggleRegistry(mod); };
     OneTimeInitializer<toggle_pymod_tag>::me()(mod, initialize_impl);
 }
 ```

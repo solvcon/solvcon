@@ -4,7 +4,7 @@
  */
 
 #include <solvcon/pilot/theme/theme.hpp>
-#include <solvcon/toggle/registry.hpp>
+#include <solvcon/toggle/toggle.hpp>
 
 #include <cctype>
 #include <cstring>

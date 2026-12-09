@@ -19,7 +19,6 @@ from . import timeseries  # noqa: F401
 from . import multidim  # noqa: F401
 from . import system  # noqa: F401
 from . import testing  # noqa: F401
-from . import toggle  # noqa: F401
 from . import config  # noqa: F401
 from . import track  # noqa: F401
 

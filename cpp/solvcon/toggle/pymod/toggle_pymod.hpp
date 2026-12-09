@@ -18,7 +18,6 @@ namespace python
 {
 
 void initialize_toggle(pybind11::module & mod);
-void wrap_Toggle(pybind11::module & mod);
 void wrap_ProcessInfo(pybind11::module & mod);
 void wrap_ToggleRegistry(pybind11::module & mod);
 

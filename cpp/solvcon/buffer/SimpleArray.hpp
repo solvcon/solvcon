@@ -19,9 +19,7 @@
 #include <solvcon/math/math.hpp>
 #include <solvcon/simd/simd.hpp>
 
-// TODO: Solve circular include between <solvcon/toggle/toggle.hpp> and SimpleArray class.
-// Since it will happen circulate include when using <solvcon/toggle/toggle.hpp>,
-// I use <solvcon/profiling/RadixTree.hpp> instead.
+// RadixTree.hpp defines SOLVCON_PROFILE_SCOPE.
 #include <solvcon/profiling/RadixTree.hpp>
 
 #include <algorithm>
