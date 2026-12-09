@@ -19,8 +19,6 @@
  * @ingroup group_core
  */
 
-#include <solvcon/toggle/toggle.hpp>
-
 #include <array>
 #include <atomic>
 #include <bit>
@@ -40,6 +38,25 @@
 
 namespace solvcon
 {
+
+/**
+ * Lifecycle category of a toggle (Fowler's feature-flag categories).
+ *
+ * The category enforces nothing by itself; it records the expected lifetime
+ * so a lint or test can flag, for example, a release toggle that outlived its
+ * feature. Ops and UI settings are long-lived; a release toggle is removed
+ * once its feature lands.
+ *
+ * @ingroup group_core
+ */
+enum class ToggleCategory : uint8_t
+{
+    Release,
+    Ops,
+    Experiment,
+    Preference,
+    Debug,
+}; /* end enum class ToggleCategory */
 
 /**
  * Value type of a setting.
