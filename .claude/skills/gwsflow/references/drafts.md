@@ -2,8 +2,8 @@
 
 ## Tabs
 
-- The issue draft gets a tab, `claude MMDD <topic> issue draft`. Each PR draft
-  gets a sub tab under it, `claude MMDD <topic> PR N draft`.
+- The issue draft gets a tab, `<agent> MMDD <topic> issue draft`. Each PR draft
+  gets a sub tab under it, `<agent> MMDD <topic> PR N draft`.
 - When the user picks one PR and no issue, use a single PR tab and drop the
   sub tabs.
 

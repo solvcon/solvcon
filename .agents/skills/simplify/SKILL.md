@@ -1,6 +1,6 @@
 ---
 name: simplify
-description: Review recently changed code for reuse, simplicity, efficiency, and appropriate abstraction, then apply safe behavior-preserving cleanup. Use when the user invokes $simplify or asks to simplify or refine recent changes. Do not use for correctness review.
+description: Review recently changed code for reuse, simplicity, efficiency, and appropriate abstraction, then apply safe behavior-preserving cleanup. Use when the user invokes `simplify` or asks to simplify or refine recent changes. Do not use for correctness review.
 ---
 
 # Simplify
@@ -26,7 +26,7 @@ Keep edits inside changed code unless a directly reused helper requires a
 small adjacent update.
 
 Run focused tests and relevant lint checks after editing. Invoke
-`$cpp-style-review` after C++ changes and `$python-style-review` after Python
+`cpp-style-review` after C++ changes and `python-style-review` after Python
 changes. Review the final diff and revert any cleanup that adds complexity or
 changes behavior. Do not commit or open a pull request unless asked.
 

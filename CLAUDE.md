@@ -26,8 +26,14 @@ This section indexes the tools.
 ### Codex (`.codex/` and `.agents/`)
 
 - `AGENTS.md` at the repository root is a symlink to `CLAUDE.md`.
-- `.agents/skills/` is a symlink to `.claude/skills/`, the repository skill
-  location recognized by Codex.
+- `.agents/skills/` is the repository skill location recognized by Codex.
+  It holds one symlink per shared skill in `.claude/skills/`, plus
+  `code-review` and `simplify`, which Claude Code ships built in. A new
+  shared skill needs its symlink here too.
+- A skill that the user must invoke by name sets both
+  `disable-model-invocation: true` in `SKILL.md` (Claude Code and Cursor)
+  and `policy.allow_implicit_invocation: false` in `agents/openai.yaml`
+  (Codex).
 - `.codex/config.toml` configures the Codex TUI status line with the model,
   project, branch, context, token, and subscription-usage fields.
 - `.codex/hooks.json` wires Codex `PreToolUse` and `PostToolUse` events to the
@@ -44,7 +50,8 @@ This section indexes the tools.
   `Write|TabWrite`, wired to the shared `check-source.sh` script, plus
   `beforeShellExecution` wired to `check-ai-attribution.py`.
 - `hooks/` -- symlink to `.claude/hooks/`.
-- `skills/` -- symlink to `.claude/skills/`.
+- `skills/` -- symlink to `.claude/skills/`. Cursor also loads
+  `.agents/skills/`, so it sees the Codex-only skills too.
 - `AGENTS.md` -- symlink to `CLAUDE.md` at the repo root.
 - `statusline.sh` -- symlink to `.claude/statusline.sh`. Point your
   `~/.cursor/cli-config.json` `statusLine.command` at

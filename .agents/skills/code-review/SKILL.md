@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Review a diff, branch, path, commit, or pull request for actionable correctness defects. Use when the user invokes $code-review or asks for a code review. Keep the review read-only unless the user explicitly requests fixes or comments.
+description: Review a diff, branch, path, commit, or pull request for actionable correctness defects. Use when the user invokes `code-review` or asks for a code review. Keep the review read-only unless the user explicitly requests fixes or comments.
 ---
 
 # Code Review

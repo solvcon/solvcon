@@ -97,28 +97,74 @@ else
     [ -n "$PORT" ] || { echo "no free port in 8765-8769" >&2; exit 1; }
 fi
 
-# Serve. Plain nohup (NOT setsid): nohup execs, so $! is the real python PID;
-# setsid forks and $! would be the dead parent, breaking the teardown kill.
-# --directory pins the served root, so it cannot drift to the current dir.
-nohup python3 -m http.server "$PORT" --bind "$IP" --directory "$HTML" \
-    > "$LOG" 2>&1 </dev/null &
-SERVER_PID=$!
-disown
-
-# Watchdog: poll the launcher PID, kill the server when it exits. The PIDs
-# are passed as positional args, never interpolated into the code string, so
-# a hostile value cannot inject shell commands.
+# Serve under a watchdog that owns the server: it starts python as its own
+# child, polls the launcher PID, and kills the server when the launcher
+# exits. Owning the child means the server never runs without a watchdog:
+# the stop handler is armed before python starts, and it stops every running
+# job of the watchdog: the server and the poll timer. `jobs` tracks children
+# by job, so once the watchdog sees the server exit it no longer signals its
+# PID.
+# The values are passed as positional args, never interpolated into the code
+# string, so a hostile value cannot inject shell commands.
+#
+# Job control (`set -m`) puts the watchdog, and with it the server, in its
+# own process group, so both survive an agent that kills the whole group of
+# the command when the command ends (the Cursor CLI does). Job control also
+# stops redirecting the stdin of background jobs, so redirect it here, or a
+# caller's pipe stays open. Do not use setsid: it forks, so `$!` would be a
+# dead parent instead of the watchdog.
+PIDFILE=$(mktemp "$ROOT/doc/build/serve-docs.XXXXXX") || exit 1
+set -m
 nohup bash -c '
-    while kill -0 "$1" 2>/dev/null; do sleep 30; done
-    kill "$2" 2>/dev/null
-' serve-docs-watchdog "$LAUNCHER_PID" "$SERVER_PID" >/dev/null 2>&1 &
+    launcher=$1 port=$2 ip=$3 html=$4 log=$5 pidfile=$6
+    running() { jobs -rp | grep -qx "$server"; }
+    stop() {
+        pids=$(jobs -rp)
+        [ -n "$pids" ] && kill $pids 2>/dev/null
+        exit 0
+    }
+    trap stop TERM INT
+    python3 -m http.server "$port" --bind "$ip" --directory "$html" \
+        >"$log" 2>&1 </dev/null &
+    server=$!
+    echo "$server" >"$pidfile"
+    while kill -0 "$launcher" 2>/dev/null && running; do
+        sleep 30 &
+        wait $!
+    done
+    stop
+' serve-docs-watchdog "$LAUNCHER_PID" "$PORT" "$IP" "$HTML" "$LOG" \
+    "$PIDFILE" >/dev/null 2>&1 </dev/null &
+WATCHDOG_PID=$!
 disown
+set +m
+
+for _ in $(seq 25); do
+    [ -s "$PIDFILE" ] && break
+    sleep 0.2
+done
+SERVER_PID=$(cat "$PIDFILE" 2>/dev/null)
+if [ -z "$SERVER_PID" ]; then
+    # The watchdog stops its jobs on TERM; wait so it cannot write the file
+    # after it is removed, and use KILL if it does not exit in time.
+    kill "$WATCHDOG_PID" 2>/dev/null
+    for _ in $(seq 25); do
+        kill -0 "$WATCHDOG_PID" 2>/dev/null || break
+        sleep 0.2
+    done
+    kill -KILL "$WATCHDOG_PID" 2>/dev/null
+    rm -f "$PIDFILE"
+    echo "the watchdog did not start the server; stopped it" >&2
+    exit 1
+fi
+rm -f "$PIDFILE"
 
 sleep 1
 curl -s -o /dev/null -w 'HTTP %{http_code}\n' "http://$IP:$PORT/index.html"
 echo "Docs: http://$IP:$PORT/  (use the host DNS name if it has one)"
-echo "Server PID $SERVER_PID watches launcher $LAUNCHER_PID."
+echo "Server PID $SERVER_PID runs under watchdog PID" \
+    "$WATCHDOG_PID, which watches launcher $LAUNCHER_PID."
 echo "Log: $LOG"
-echo "Stop early with: kill $SERVER_PID"
+echo "Stop early with: kill $WATCHDOG_PID"
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:
