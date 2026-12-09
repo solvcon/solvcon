@@ -1378,6 +1378,25 @@ void ToggleRegistry::ensure_user_file_loaded()
     load_user_file(default_user_file());
 }
 
+std::optional<ToggleValue> ToggleRegistry::user_value_locked(std::string const & key) const
+{
+    auto const user = static_cast<size_t>(ToggleLayer::User);
+    auto const it = m_entries.find(key);
+    if (it != m_entries.end())
+    {
+        return it->second.slots[user];
+    }
+    auto const pending = m_pending.find(key);
+    if (pending != m_pending.end())
+    {
+        if (std::optional<PendingValue> const & pv = pending->second[user]; pv)
+        {
+            return pv->value;
+        }
+    }
+    return std::nullopt;
+}
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity) Collect, lock, merge and replace in one place.
 void ToggleRegistry::save_user_file(std::string const & path)
 {
@@ -1390,23 +1409,7 @@ void ToggleRegistry::save_user_file(std::string const & path)
         }
         for (std::string const & key : m_dirty_user)
         {
-            auto const user = static_cast<size_t>(ToggleLayer::User);
-            auto const it = m_entries.find(key);
-            if (it != m_entries.end())
-            {
-                changes[key] = it->second.slots[user];
-                continue;
-            }
-            auto const pending = m_pending.find(key);
-            std::optional<ToggleValue> value;
-            if (pending != m_pending.end())
-            {
-                if (std::optional<PendingValue> const & pv = pending->second[user]; pv)
-                {
-                    value = pv->value;
-                }
-            }
-            changes[key] = std::move(value);
+            changes[key] = user_value_locked(key);
         }
     }
 
@@ -1469,10 +1472,15 @@ void ToggleRegistry::save_user_file(std::string const & path)
     }
     std::filesystem::rename(tmp, target);
 
+    // A write that landed while the file was written stays dirty, so the next
+    // save carries it.
     std::scoped_lock const guard(m_mutex);
     for (auto const & [key, value] : changes)
     {
-        m_dirty_user.erase(key);
+        if (user_value_locked(key) == value)
+        {
+            m_dirty_user.erase(key);
+        }
     }
 }
 

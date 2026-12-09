@@ -546,6 +546,7 @@ private:
     std::optional<ToggleChange> apply_locked(Write const & write, bool lenient);
     // Run every check apply_locked runs, without changing anything.
     std::optional<std::string> check_write_locked(Write const & write);
+    std::optional<ToggleValue> user_value_locked(std::string const & key) const;
     static void recompute_locked(Entry & entry);
     static void store_register(Entry const & entry);
     void warn_locked(std::string const & key, std::string const & source, std::string const & message);
