@@ -62,14 +62,12 @@ class Config(object):
         settings away from the invoking user's. Otherwise the directory is
         ``solvcon`` under ``XDG_CONFIG_HOME``, or under ``~/.config`` when
         that is unset, the convention on the platforms solvcon targets.
+
+        The settings registry owns the rule, so this file and
+        ``settings.json`` always share a directory.
         """
-        home = os.environ.get("SOLVCON_CONFIG_HOME", "")
-        if home:
-            return home
-        base = os.environ.get("XDG_CONFIG_HOME", "")
-        if not base:
-            base = os.path.join(os.path.expanduser("~"), ".config")
-        return os.path.join(base, "solvcon")
+        from .core import ToggleRegistry
+        return ToggleRegistry.config_home()
 
     @classmethod
     def default_path(cls):

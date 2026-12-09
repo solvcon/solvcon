@@ -12,7 +12,7 @@
 namespace solvcon
 {
 
-/// The path of the file `name` in `solvcon.config.Config.config_home()`.
+/// The path of the file `name` in `ToggleRegistry::config_home()`.
 QString configPath(QString const & name);
 
 } /* end namespace solvcon */

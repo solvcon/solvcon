@@ -4,8 +4,7 @@
  */
 
 #include <solvcon/pilot/common/config_home.hpp> // Must be the first include.
-
-#include <string>
+#include <solvcon/toggle/toggle.hpp>
 
 #include <QDir>
 
@@ -14,9 +13,7 @@ namespace solvcon
 
 QString configPath(QString const & name)
 {
-    pybind11::gil_scoped_acquire const gil;
-    std::string const home = pybind11::module_::import("solvcon.config").attr("Config").attr("config_home")().cast<std::string>();
-    return QDir(QString::fromStdString(home)).filePath(name);
+    return QDir(QString::fromStdString(ToggleRegistry::config_home())).filePath(name);
 }
 
 } /* end namespace solvcon */
