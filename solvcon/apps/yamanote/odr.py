@@ -1,21 +1,29 @@
 # Copyright (c) 2026, solvcon team <contact@solvcon.net>
 # BSD 3-Clause License, see COPYING
 
-"""Define the Yamanote map records and read self-contained ODR files.
+"""I/O and data model for the ODR files.
+
+An ODR file (.xodr) describes a road network in XML, including
+road geometry, lanes, junctions and signals.
 
 load() reads one .xodr file into a new RoadMap or appends it to an existing
 one. A RoadMap indexes roads, lanes, boundaries, junctions, signals and
-roadside objects by serial.
+roadside objects by serial. dump() writes all layers to one .xodr file.
 """
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field
 from itertools import count
+import re
+import xml.dom.minidom as minidom
 import xml.etree.ElementTree as ET
 
-__all__ = ['RoadMap', 'load']
+__all__ = ['RoadMap', 'load', 'dump']
+
+_LAYER_CODE = 'solvcon:layer'
 
 
 @dataclass
@@ -238,6 +246,8 @@ class Lane(_SerialRecord):
     speed: list[SpeedLimit] = field(default_factory=list)
     #: Lane access rules in file order.
     access: list[AccessRule] = field(default_factory=list)
+    #: Direct userData pairs, including OSM turn indications.
+    user_data: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -389,7 +399,7 @@ class Signal(_SerialRecord):
     orientation: str = '+'
     #: Signed (from, to) lane ranges the signal controls.
     validity: list[tuple[int, int]] = field(default_factory=list)
-    #: XML attributes except id, as text.
+    #: Source XML attributes except id. Typed fields take precedence on dump.
     attrs: dict[str, str] = field(default_factory=dict)
 
 
@@ -464,7 +474,7 @@ class Road(_SerialRecord):
 
 @dataclass
 class MapSource:
-    #: Layer label supplied at load time. Several files can share a label.
+    #: Layer shared by these roads and junctions within one input file.
     layer: str | None
     #: Original header of this input file, retained across appends.
     header: Header
@@ -480,7 +490,7 @@ class RoadMap:
     header: Header
     #: Roads indexed by map-wide road serial.
     roads: dict[int, Road]
-    #: Input files in load order, including files with the same layer.
+    #: One entry per layer per input file, in load order.
     sources: list[MapSource] = field(default_factory=list)
     #: Junctions indexed by map-wide junction serial.
     junctions: dict[int, Junction] = field(default_factory=dict)
@@ -526,7 +536,11 @@ class RoadMap:
 
     @property
     def source_headers(self) -> list[Header]:
-        return [source.header for source in self.sources]
+        headers = []
+        for source in self.sources:
+            if not headers or headers[-1] is not source.header:
+                headers.append(source.header)
+        return headers
 
 
 def _unique(elements):
@@ -658,8 +672,6 @@ def _marks(elem):
 
 
 def _lane(elem, serial, lane_id, inner, outer):
-    # TODO: Preserve lane <userData> so the ODR writer can restore osm:turn
-    # tags. The reader currently drops them when constructing a Lane.
     link = LaneLink(
         [int(e.attrib['id']) for e in elem.findall('link/predecessor')],
         [int(e.attrib['id']) for e in elem.findall('link/successor')])
@@ -670,7 +682,7 @@ def _lane(elem, serial, lane_id, inner, outer):
         _profile(elem, 'width', 'sOffset'),
         _profile(elem, 'border', 'sOffset'),
         link, [_speed(e) for e in elem.findall('speed')],
-        [_access(e) for e in elem.findall('access')])
+        [_access(e) for e in elem.findall('access')], _user_data(elem))
 
 
 def _section(elem, ids):
@@ -823,9 +835,10 @@ def load(path, roadmap: RoadMap | None = None, *,
          layer: str | None = None, assume_aligned: bool = False) -> RoadMap:
     """Read a self-contained .xodr file into a new or existing RoadMap.
 
-    Each file adds a MapSource with its layer, its original header, and the
-    serials of its roads and junctions in file order. Files with the same
-    layer remain separate sources in load order.
+    Within each file, group roads and junctions by their solvcon:layer
+    userData value. Use layer for records without a tag. Each group adds a
+    MapSource with the file's original header and the group's serials.
+    Separate input files retain separate entries even if their layers match.
 
     Map records use zero-based serials per kind, except that a connection
     id is its position in Junction.connections. XML IDs only resolve
@@ -833,6 +846,7 @@ def load(path, roadmap: RoadMap | None = None, *,
     ODR lane numbers.
 
     An append returns the same map and extends its bounds and user data.
+    The combined header takes the newest input revision.
     The first append clears the map name and date if they still equal the
     first file's values. A name set through roadmap.label stays. The
     appended file must use the map's geoReference and offset; a missing
@@ -851,10 +865,12 @@ def load(path, roadmap: RoadMap | None = None, *,
     except (ValueError, KeyError) as exc:
         raise ValueError(f'ODR header: {_error_detail(exc)}') from exc
     ids = _FileIds(root, roadmap or RoadMap(header, {}))
-    roads = _indexed(root, 'road', _road, ids)
-    junctions = _indexed(root, 'junction', _junction, ids)
-    source = MapSource(layer, header, tuple(roads), tuple(junctions))
-    incoming = RoadMap(deepcopy(header), roads, [source], junctions)
+    roads, road_ids = _indexed(root, 'road', _road, ids, layer)
+    junctions, junction_ids = _indexed(root, 'junction', _junction, ids, layer)
+    layers = dict.fromkeys((*road_ids, *junction_ids)) or [layer]
+    sources = [MapSource(name, header, tuple(road_ids.get(name, ())),
+                         tuple(junction_ids.get(name, ()))) for name in layers]
+    incoming = RoadMap(deepcopy(header), roads, sources, junctions)
     if roadmap is None:
         return incoming
 
@@ -868,6 +884,9 @@ def load(path, roadmap: RoadMap | None = None, *,
     if header.geo_reference is None and not assume_aligned:
         raise ValueError('both maps lack a geoReference; confirm they share '
                          'local coordinates with assume_aligned=True')
+    current.rev_major, current.rev_minor = max(
+        (current.rev_major, current.rev_minor),
+        (header.rev_major, header.rev_minor))
     for name, extreme in (('north', max), ('south', min),
                           ('east', max), ('west', min)):
         value = getattr(header, name)
@@ -876,14 +895,15 @@ def load(path, roadmap: RoadMap | None = None, *,
             if current is not None:
                 value = extreme(current, value)
             setattr(roadmap.header, name, value)
-    if len(roadmap.sources) == 1:
+    if (roadmap.sources and
+            roadmap.sources[0].header is roadmap.sources[-1].header):
         first = roadmap.sources[0].header
         if not roadmap._label_set and roadmap.header.name == first.name:
             roadmap.header.name = ''
         if roadmap.header.date == first.date:
             roadmap.header.date = ''
     roadmap.header.user_data.extend(header.user_data)
-    roadmap.sources.append(source)
+    roadmap.sources.extend(sources)
     roadmap.roads.update(roads)
     roadmap.junctions.update(junctions)
     roadmap.lanes.update(incoming.lanes)
@@ -893,15 +913,271 @@ def load(path, roadmap: RoadMap | None = None, *,
     return roadmap
 
 
-def _indexed(root, tag, read, ids):
+def _indexed(root, tag, read, ids, default_layer):
     records = {}
+    by_layer = {}
     for elem in root.findall(tag):
         try:
+            labels = elem.findall(f"userData[@code='{_LAYER_CODE}']")
+            if len(labels) > 1:
+                raise ValueError(f'duplicate {_LAYER_CODE} tag')
+            layer = default_layer
+            if labels:
+                layer = labels[0].attrib['value']
+                elem.remove(labels[0])
             record = read(elem, ids)
         except (ValueError, KeyError) as exc:
             raise ValueError(f"ODR {tag} {elem.get('id')!r}: "
                              f"{_error_detail(exc)}") from exc
         records[record.id] = record
-    return records
+        by_layer.setdefault(layer, []).append(record.id)
+    return records, by_layer
+
+
+def _child(parent, tag, /, **attrs):
+    values = {key: str(value) for key, value in attrs.items()
+              if value is not None}
+    return ET.SubElement(parent, tag, values)
+
+
+def _write_user_data(parent, pairs):
+    for code, value in pairs:
+        _child(parent, 'userData', code=code, value=value)
+
+
+def _write_header(root, header):
+    elem = _child(root, 'header', revMajor=header.rev_major,
+                  revMinor=header.rev_minor, name=header.name,
+                  version=header.version or None, date=header.date or None,
+                  vendor=header.vendor or None, north=header.north,
+                  south=header.south, east=header.east, west=header.west)
+    if header.geo_reference is not None:
+        _child(elem, 'geoReference')
+    if header.offset is not None:
+        x, y, z, hdg = header.offset
+        _child(elem, 'offset', x=x, y=y, z=z, hdg=hdg)
+    _write_user_data(elem, header.user_data)
+
+
+def _write_geometry(plan, geom):
+    elem = _child(plan, 'geometry', s=geom.s0, x=geom.x0, y=geom.y0,
+                  hdg=geom.hdg0, length=geom.length)
+    if isinstance(geom, Line):
+        _child(elem, 'line')
+    elif isinstance(geom, Arc):
+        _child(elem, 'arc', curvature=geom.curvature)
+    elif isinstance(geom, Spiral):
+        _child(elem, 'spiral', curvStart=geom.curv_start,
+               curvEnd=geom.curv_end)
+    elif isinstance(geom, Poly3):
+        _child(elem, 'poly3', a=geom.a, b=geom.b, c=geom.c, d=geom.d)
+    elif isinstance(geom, ParamPoly3):
+        _child(elem, 'paramPoly3', aU=geom.a_u, bU=geom.b_u,
+               cU=geom.c_u, dU=geom.d_u, aV=geom.a_v, bV=geom.b_v,
+               cV=geom.c_v, dV=geom.d_v, pRange=geom.p_range)
+    else:
+        raise TypeError(f'unknown plan geometry {type(geom).__name__}')
+
+
+def _write_profile(parent, tag, start, poly):
+    for s0, a, b, c, d in poly.segs:
+        _child(parent, tag, **{start: s0}, a=a, b=b, c=c, d=d)
+
+
+def _write_lane(parent, lane, revision):
+    elem = _child(parent, 'lane', id=lane.odr_id, type=lane.type,
+                  level=str(lane.level).lower())
+    if lane.direction != 'standard':
+        if revision < (1, 8):
+            raise ValueError('lane direction requires OpenDRIVE 1.8')
+        elem.set('direction', lane.direction)
+    if lane.link.predecessors or lane.link.successors:
+        link = _child(elem, 'link')
+        for key in lane.link.predecessors:
+            _child(link, 'predecessor', id=key)
+        for key in lane.link.successors:
+            _child(link, 'successor', id=key)
+    _write_profile(elem, 'width', 'sOffset', lane.width)
+    _write_profile(elem, 'border', 'sOffset', lane.border)
+    for mark in lane.outer.marks:
+        _child(elem, 'roadMark', sOffset=mark.s_offset, type=mark.type,
+               weight=mark.weight, color=mark.color, material=mark.material,
+               width=mark.width, laneChange=mark.lane_change,
+               height=mark.height)
+    for speed in lane.speed:
+        _child(elem, 'speed', sOffset=speed.s_offset, max=speed.max,
+               unit=speed.unit)
+    for rule in lane.access:
+        if revision < (1, 8):
+            if len(rule.restrictions) > 1 or (
+                    not rule.restrictions and revision >= (1, 5)):
+                raise ValueError('grouped or empty lane access restrictions '
+                                 'require OpenDRIVE 1.8')
+            if revision == (1, 4) and rule.rule != 'allow':
+                raise ValueError('lane access rule requires OpenDRIVE 1.5')
+            _child(elem, 'access', sOffset=rule.s_offset,
+                   rule=rule.rule if revision >= (1, 5) else None,
+                   restriction=next(iter(rule.restrictions), None))
+        else:
+            access = _child(elem, 'access', sOffset=rule.s_offset,
+                            rule=rule.rule)
+            for restriction in rule.restrictions:
+                _child(access, 'restriction', type=restriction)
+    _write_user_data(elem, lane.user_data)
+
+
+def _write_lanes(parent, road, revision):
+    lanes = _child(parent, 'lanes')
+    _write_profile(lanes, 'laneOffset', 's', road.lane_offset)
+    for section in road.sections:
+        if 0 not in section.lane_records:
+            raise ValueError(f'road {road.id} lane section at {section.s0} '
+                             'has no center lane')
+        elem = _child(lanes, 'laneSection', s=section.s0)
+        if section.single_side is not None:
+            elem.set('singleSide', str(section.single_side).lower())
+        groups = {}
+        for key in sorted(section.lane_records, reverse=True):
+            side = 'left' if key > 0 else 'right' if key < 0 else 'center'
+            if side not in groups:
+                groups[side] = _child(elem, side)
+            _write_lane(groups[side], section.lane_records[key], revision)
+
+
+def _write_objects(parent, road):
+    objects = _child(parent, 'objects')
+    for obj in road.objects:
+        _child(objects, 'object', id=obj.id, type=obj.type or None,
+               subtype=obj.subtype, name=obj.name or None, s=obj.s, t=obj.t,
+               orientation=obj.orientation, zOffset=obj.z_offset, hdg=obj.hdg,
+               length=obj.length, width=obj.width, height=obj.height,
+               radius=obj.radius)
+    for obj in sorted(road.structures, key=lambda st: st.kind != 'tunnel'):
+        _child(objects, obj.kind, id=obj.id, s=obj.s, length=obj.length,
+               type=obj.type or None, name=obj.name or None)
+
+
+def _write_validity(parent, ranges):
+    for first, last in ranges:
+        _child(parent, 'validity', fromLane=first, toLane=last)
+
+
+def _write_signals(parent, road):
+    signals = _child(parent, 'signals')
+    for sig in road.signals:
+        attrs = sig.attrs.copy()
+        attrs.update(id=sig.id, s=sig.s, t=sig.t, zOffset=sig.z_offset,
+                     hOffset=sig.h_offset, type=sig.type, subtype=sig.subtype,
+                     country=sig.country, orientation=sig.orientation,
+                     dynamic='yes' if sig.dynamic else 'no')
+        _write_validity(_child(signals, 'signal', **attrs), sig.validity)
+    for ref in road.signal_refs:
+        elem = _child(signals, 'signalReference', id=ref.signal_id,
+                      s=ref.s, t=ref.t, orientation=ref.orientation)
+        _write_validity(elem, ref.validity)
+
+
+def _write_road(root, road, revision, layer):
+    if revision == (1, 4) and road.rule != 'RHT':
+        raise ValueError('road traffic rule requires OpenDRIVE 1.5')
+    elem = _child(root, 'road', id=road.id, name=road.name, length=road.length,
+                  junction=-1 if road.junction is None else road.junction,
+                  rule=road.rule if revision >= (1, 5) else None)
+    if road.predecessor or road.successor:
+        link = _child(elem, 'link')
+        for tag, target in (('predecessor', road.predecessor),
+                            ('successor', road.successor)):
+            if target is not None:
+                _child(link, tag, elementType=target.element_type,
+                       elementId=target.element_id,
+                       contactPoint=target.contact_point,
+                       elementS=target.element_s,
+                       elementDir=target.element_dir)
+    for rt in road.road_type:
+        item = _child(elem, 'type', s=rt.s, type=rt.type, country=rt.country)
+        if rt.speed is not None:
+            maximum = rt.speed.max
+            if revision == (1, 4) and isinstance(maximum, float):
+                if not maximum.is_integer():
+                    raise ValueError('OpenDRIVE 1.4 requires an integer '
+                                     'road speed limit')
+                maximum = int(maximum)
+            _child(item, 'speed', max=maximum, unit=rt.speed.unit)
+
+    plan = _child(elem, 'planView')
+    for geom in road.geometries:
+        _write_geometry(plan, geom)
+    for group, tag, poly in (
+            ('elevationProfile', 'elevation', road.refline.elevation),
+            ('lateralProfile', 'superelevation', road.refline.superelevation)):
+        if poly.segs:
+            _write_profile(_child(elem, group), tag, 's', poly)
+    _write_lanes(elem, road, revision)
+    if road.objects or road.structures:
+        _write_objects(elem, road)
+    if road.signals or road.signal_refs:
+        _write_signals(elem, road)
+    _write_user_data(elem, road.user_data)
+    if layer is not None:
+        _child(elem, 'userData', code=_LAYER_CODE, value=layer)
+
+
+def _write_junction(root, junction, layer):
+    elem = _child(root, 'junction', id=junction.id, name=junction.name,
+                  type=junction.type)
+    for conn in junction.connections:
+        item = _child(elem, 'connection', id=conn.id, type=conn.type,
+                      incomingRoad=conn.incoming_road,
+                      connectingRoad=conn.connecting_road,
+                      linkedRoad=conn.linked_road,
+                      contactPoint=conn.contact_point)
+        for src, dst in conn.lane_links:
+            _child(item, 'laneLink', **{'from': src, 'to': dst})
+    if layer is not None:
+        _child(elem, 'userData', code=_LAYER_CODE, value=layer)
+
+
+def dump(roadmap: RoadMap, path) -> None:
+    """Write the combined map to a .xodr path or binary stream.
+
+    Use map serials as XML IDs and signed lane numbers within sections.
+    The output contains the combined header and the OpenDRIVE records held
+    by the map. Roads and junctions carry their layer in solvcon:layer
+    userData. Reloading groups them by layer under the combined header.
+    """
+    revision = (roadmap.header.rev_major, roadmap.header.rev_minor)
+    if revision < (1, 4):
+        raise ValueError('writing requires OpenDRIVE 1.4 or later')
+    root = ET.Element('OpenDRIVE')
+    _write_header(root, roadmap.header)
+    road_layers = {key: src.layer for src in roadmap.sources
+                   for key in src.road_ids}
+    junction_layers = {key: src.layer for src in roadmap.sources
+                       for key in src.junction_ids}
+    for road in roadmap.roads.values():
+        _write_road(root, road, revision, road_layers.get(road.id))
+    for junction in roadmap.junctions.values():
+        _write_junction(root, junction, junction_layers.get(junction.id))
+    ET.indent(root)
+    header = root[0]
+    # ElementTree has no CDATA nodes. Use the DOM only for the small header.
+    with minidom.parseString(ET.tostring(header)) as doc:
+        projection = roadmap.header.geo_reference
+        if projection is not None:
+            geo, = doc.getElementsByTagName('geoReference')
+            for part in re.split(r'(?<=\]\])(?=>)', projection):
+                geo.appendChild(doc.createCDATASection(part))
+        header_xml = doc.documentElement.toxml(encoding='utf-8')
+
+    target = nullcontext(path) if hasattr(path, 'write') else open(path, 'wb')
+    with target as stream:
+        stream.write(b'<?xml version="1.0" encoding="utf-8"?>\n'
+                     b'<OpenDRIVE>\n  ')
+        stream.write(header_xml)
+        stream.write(header.tail.encode('utf-8'))
+        for elem in root[1:]:
+            ET.ElementTree(elem).write(stream, encoding='utf-8')
+        stream.write(b'</OpenDRIVE>\n')
+
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:
