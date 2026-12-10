@@ -54,7 +54,8 @@ These contradict common defaults, so apply them deliberately:
   are quoted in the subject as well as the body.
 - **No closing keywords.** Never use `close`/`fixes`/`resolves #n`. Do
   not reference an issue unless explicitly instructed; when you are, end
-  the body with "Related to #xxx" or "For issue #xxx".
+  the body with "Related to Issue #xxx" or "For Issue #xxx". Name each
+  number as an issue or a PR: "Related to Issue #1234 and PR #5677".
 - **One concern per commit.** Each commit stands on its own. Do not pad:
   trivial, tightly-coupled edits belong together.
 - **Stage exact paths.** Never `git add -A` / `git add .`; never

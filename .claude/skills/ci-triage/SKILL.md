@@ -174,8 +174,9 @@ approves its text as `create-pr` requires:
 
 - Open it against the upstream `master` from the same fork branch, so the
   reviewed commits go up unchanged.
-- Add the issue reference that the draft left out, as "Related to #NNN"; a
-  failed master run often has one that `open_issue_on_failure` opened.
+- Add the issue reference that the draft left out, as "Related to Issue
+  #NNN"; a failed master run often has one that `open_issue_on_failure`
+  opened.
   Never use a closing keyword.
 - Shorten the body to the form `create-pr` asks for: what the change does,
   why, and what was tested. Keep the run URL, and the quoted error when it is

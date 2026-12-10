@@ -33,7 +33,9 @@ the tokens, and `append_at` adds the guide to the end of an existing tab.
 - Follow `create-pr` for the subject, the body, and the sentence style.
 - Write one line per paragraph in the source. GitHub prose is never
   hard-wrapped.
-- A PR cites its issue as "Related to #N", never with a closing keyword.
+- A PR cites its issue as "Related to Issue #N", never with a closing
+  keyword. Name each number as an issue or a PR: "Related to Issue #1234 and
+  PR #5677".
   Write `#ISSUE` until the issue exists.
 - No AI attribution, no `Co-Authored-By`, and no session URL.
 - Describe only what the branch contains, and give the real test results.

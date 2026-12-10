@@ -37,11 +37,12 @@ Guidelines" section of `AGENTS.md` is the cross-reference; flag drift.
 4. **No hard wrap** -- each paragraph is one unbroken line; blank line
    between paragraphs. GitHub reflows; the 79-char source limit does
    not apply.
-5. **Issue reference** -- end with "Related to #xxx." or
-   "For issue #xxx.". **Never** "close/closes/fixes/resolves #xxx";
-   PR text does not drive issue management. *Exception:* a fork
-   prototype PR (see `prototype-with-devplan`) omits the reference
-   and any upstream link.
+5. **Issue reference** -- end with "Related to Issue #xxx." or
+   "For Issue #xxx.". Name each number as an issue or a PR:
+   "Related to Issue #1234 and PR #5677.". **Never**
+   "close/closes/fixes/resolves #xxx"; PR text does not drive issue
+   management. *Exception:* a fork prototype PR (see
+   `prototype-with-devplan`) omits the reference and any upstream link.
 6. **Draft by default** -- open as draft unless the user says it is
    ready for review.
 7. **Review request is a global comment** -- when ready, the author
@@ -115,7 +116,7 @@ Guidelines" section of `AGENTS.md` is the cross-reference; flag drift.
 
 ## Guardrails
 
-Run both checks after writing `$body_file`, before `gh pr create`.
+Run all three checks after writing `$body_file`, before `gh pr create`.
 
 - **Closing keywords:**
 
@@ -124,7 +125,16 @@ Run both checks after writing `$body_file`, before `gh pr create`.
       | grep -iEn '\b(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]]+#[0-9]+'
   ```
 
-  Any hit: rewrite to "Related to #xxx" and re-confirm with the user.
+  Any hit: rewrite to "Related to Issue #xxx" and re-confirm with the user.
+
+- **Unnamed references:**
+
+  ```bash
+  { printf '%s\n' "$title"; cat "$body_file"; } \
+      | grep -iEn '\b(related to|for)[[:space:]]+#[0-9]+|\band[[:space:]]+#[0-9]+'
+  ```
+
+  Any hit: name the number as "Issue #xxx" or "PR #xxx".
 
 - **Hard-wrapped prose** (easy to violate by reflex after editing
   wrapped source; treat as a mechanical gate):
