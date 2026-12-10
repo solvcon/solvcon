@@ -252,9 +252,14 @@ For the full rule set with examples, see `STYLE.md`.
 ## Pull Request Guidelines
 
 When opening a pull request, reference the related issue (e.g., "Related to
-#725") instead of using closing keywords like "close #725", "closes #725", or
-"fixes #725". We do not let PR and commit log comments to mandate the
-management.
+Issue #725") instead of using closing keywords like "close #725", "closes
+#725", or "fixes #725". We do not let PR and commit log comments to mandate
+the management.
+
+Whenever you write "Related to" (or "For"), name the kind of every number:
+"Issue #1234" or "PR #5677", e.g. "Related to Issue #1234 and PR #5677". A
+bare "#1234" does not tell the reader whether to look for an issue or a pull
+request.
 
 Commit messages and PR bodies are human-authored. Do not add a
 `Co-Authored-By:` trailer naming an AI agent, a "Generated with" line, or the

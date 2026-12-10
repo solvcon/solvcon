@@ -939,8 +939,9 @@ obvious from the subject.
 
 Do not reference issues or PRs directly in the commit log, unless you have to.
 In the rare occasions to reference issues, follow the rule in `CLAUDE.md`: end
-the body with "Related to #xxx" or "For issue #xxx". Never use closing keywords
-(`close`, `fixes`, `resolves`, ...); commit text must not drive issue
+the body with "Related to Issue #xxx" or "For Issue #xxx", and name each number
+as an issue or a PR ("Related to Issue #1234 and PR #5677"). Never use closing
+keywords (`close`, `fixes`, `resolves`, ...); commit text must not drive issue
 management.
 
 ## Copyright Notice

@@ -22,10 +22,10 @@ serve the doc on <trusted network>."
 ## Ground rules
 
 - **No upstream references.** Commit messages and the PR title/body for the
-  draft must not cite the upstream issue or PR (`#N`, "Related to #N", PR
-  links). GitHub renders them as backlinks that clutter the upstream repo.
-  Describe the change on its own terms. This overrides the general CLAUDE.md
-  advice to cite the related issue.
+  draft must not cite the upstream issue or PR (`#N`, "Related to Issue
+  #N", PR links). GitHub renders them as backlinks that clutter the
+  upstream repo. Describe the change on its own terms. This overrides the
+  general CLAUDE.md advice to cite the related issue.
 - **Personal fork only.** Push the branch to the user's fork remote and open
   the draft PR against the fork's own default (or specified) branch. Never push
   a draft branch to, or open a PR on, the upstream remote.
