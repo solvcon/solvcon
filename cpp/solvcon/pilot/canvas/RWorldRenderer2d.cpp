@@ -646,21 +646,21 @@ void RWorldRenderer2d::paint_shape(QPainter & painter, int32_t shape_id) const
     ShapeStyle const & style = m_world->shape_style(shape_id);
     auto const rgba = [](uint32_t v)
     {
-        return QColor(static_cast<int>((v >> 24) & 0xFFu), static_cast<int>((v >> 16) & 0xFFu), static_cast<int>((v >> 8) & 0xFFu), static_cast<int>(v & 0xFFu));
+        return QColor(static_cast<int>((v >> 24) & 0xFFU), static_cast<int>((v >> 16) & 0xFFU), static_cast<int>((v >> 8) & 0xFFU), static_cast<int>(v & 0xFFU));
     };
-    QPen pen(style.stroke_rgba != 0 ? rgba(style.stroke_rgba) : qcolor(m_palette.geometry));
+    QPen pen(style.stroke_color() != 0 ? rgba(style.stroke_color()) : qcolor(m_palette.geometry));
     pen.setCosmetic(true);
-    pen.setWidthF(style.stroke_width > 0.0f ? style.stroke_width : GEOMETRY_LINE_WIDTH_PX);
+    pen.setWidthF(style.stroke_width() > 0.0F ? style.stroke_width() : GEOMETRY_LINE_WIDTH_PX);
     pen.setCapStyle(Qt::RoundCap);
     pen.setJoinStyle(Qt::RoundJoin);
-    switch (style.dash)
+    switch (style.stroke_style())
     {
-    case StrokeDash::SOLID: pen.setStyle(Qt::SolidLine); break;
-    case StrokeDash::DASH: pen.setStyle(Qt::DashLine); break;
-    case StrokeDash::DOT: pen.setStyle(Qt::DotLine); break;
+    case StrokeStyle::SOLID: pen.setStyle(Qt::SolidLine); break;
+    case StrokeStyle::DASH: pen.setStyle(Qt::DashLine); break;
+    case StrokeStyle::DOT: pen.setStyle(Qt::DotLine); break;
     }
     painter.setPen(pen);
-    painter.setBrush(style.has_fill() ? QBrush(rgba(style.fill_rgba)) : QBrush(Qt::NoBrush));
+    painter.setBrush(style.has_fill() ? QBrush(rgba(style.fill_color())) : QBrush(Qt::NoBrush));
     painter.drawPath(shape_path(shape_id));
     painter.setBrush(Qt::NoBrush);
 }

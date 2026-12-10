@@ -320,8 +320,8 @@ class R2DWidgetSelectToolTC(unittest.TestCase):
         # paint the selection color over the stroke.
         line = self.world.add_line(-2, -2, 2, -2)
         style = self.world.shape_style(line)
-        style["stroke_color"] = 0xFF0000FF
-        self.world.set_shape_style(line, **style)
+        style.stroke_color = 0xFF0000FF
+        self.world.set_shape_style(line, style)
         _send_mouse(self.target, 'press', 100, 140)
         _send_mouse(self.target, 'release', 100, 140)
         self.assertEqual(self.widget.selectedShape, line)

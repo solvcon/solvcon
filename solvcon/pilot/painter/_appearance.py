@@ -4,7 +4,7 @@
 """
 The Stroke and Fill sections of the Design page: how a shape is drawn.
 
-The sections edit one style at a time, the keyword set that
+The sections edit one style at a time, a ``ShapeStyle`` that
 ``WorldFp64.set_shape_style`` takes. The page decides whose style that is: the
 selected shape's, or the style new shapes start with.
 
@@ -17,6 +17,7 @@ import math
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ... import core
 from ._sections import Section
 from ._style import Parts
 
@@ -26,14 +27,21 @@ __all__ = [
     'qcolor_from_rgba',
 ]
 
-#: The dash patterns in the order the chips list them, with their labels.
-DASHES = (("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted"))
+#: The stroke styles in the order the chips list them, with their labels.
+STROKE_STYLES = ((core.StrokeStyle.SOLID, "Solid"),
+                 (core.StrokeStyle.DASH, "Dashed"),
+                 (core.StrokeStyle.DOT, "Dotted"))
 
 #: The fill a shape takes when its fill is turned on without a color yet.
 _DEFAULT_FILL = 0xFFFFFFFF
 
 #: The widest stroke the width box accepts, in pixels.
 _MAX_WIDTH = 24.0
+
+
+def _stroke_style_index(value):
+    """The position of the ``StrokeStyle`` ``value`` among the chips."""
+    return [v for v, _label in STROKE_STYLES].index(value)
 
 
 def rgba_from_qcolor(color):
@@ -112,11 +120,10 @@ def _chip(text, parent):
 class AppearanceEditor(QtCore.QObject):
     """The Stroke and Fill sections, editing one style.
 
-    :attr:`changed` carries the whole edited style, ready to pass on as
-    keyword arguments.
+    :attr:`changed` carries the whole edited style as a ``ShapeStyle``.
     """
 
-    changed = QtCore.Signal(dict)
+    changed = QtCore.Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -152,20 +159,20 @@ class AppearanceEditor(QtCore.QObject):
         row.addWidget(self.stroke_color)
         row.addWidget(self.theme)
         row.addWidget(box, 1)
-        self.dashes = QtWidgets.QButtonGroup(self.stroke)
-        dash_row = QtWidgets.QHBoxLayout()
-        for index, (_key, label) in enumerate(DASHES):
+        self.stroke_styles = QtWidgets.QButtonGroup(self.stroke)
+        style_row = QtWidgets.QHBoxLayout()
+        for index, (_value, label) in enumerate(STROKE_STYLES):
             chip = _chip(label, self.stroke)
-            self.dashes.addButton(chip, index)
-            dash_row.addWidget(chip)
-        dash_row.addStretch(1)
+            self.stroke_styles.addButton(chip, index)
+            style_row.addWidget(chip)
+        style_row.addStretch(1)
         self.stroke.body.addWidget(self.target)
         self.stroke.body.addLayout(row)
-        self.stroke.body.addLayout(dash_row)
+        self.stroke.body.addLayout(style_row)
         self.stroke_color.picked.connect(self._emit)
         self.theme.clicked.connect(lambda: self.stroke_color.pick(0))
         self.width_edit.editingFinished.connect(self._on_width_edited)
-        self.dashes.idClicked.connect(self._emit)
+        self.stroke_styles.idClicked.connect(self._emit)
 
     def _build_fill(self):
         self.no_fill = _chip("None", self.fill)
@@ -184,46 +191,46 @@ class AppearanceEditor(QtCore.QObject):
         self.fill_color.picked.connect(self._on_fill_picked)
 
     def show_style(self, style, target=""):
-        """Load ``style``, a ``shape_style`` dict, or ``None`` to disable."""
+        """Load ``style``, a ``ShapeStyle``, or ``None`` to disable."""
         self._loading = True
         try:
             enabled = style is not None
             self.stroke.setEnabled(enabled)
             self.fill.setEnabled(enabled)
             self.target.setText(target)
-            style = style or {"stroke_color": 0, "stroke_width": 0.0,
-                              "fill_color": 0, "dash": "solid"}
-            self.stroke_color.set_value(style["stroke_color"])
-            self._width = style["stroke_width"]
+            if not enabled:
+                style = core.ShapeStyle()
+            self.stroke_color.set_value(style.stroke_color)
+            self._width = style.stroke_width
             if not self.width_edit.hasFocus():
                 self.width_edit.setText(
                     f"{self._width:g}" if self._width else "")
-            keys = [key for key, _label in DASHES]
-            self.dashes.button(keys.index(style["dash"])).setChecked(True)
-            fill = style["fill_color"]
-            filled = bool(fill & 0xFF)
+            self.stroke_styles.button(
+                _stroke_style_index(style.stroke_style)).setChecked(True)
+            fill = style.fill_color
+            filled = style.has_fill
             (self.filled if filled else self.no_fill).setChecked(True)
             self.fill_color.set_value(fill if filled else _DEFAULT_FILL)
         finally:
             self._loading = False
 
     def style(self):
-        """The style the sections show, as ``set_shape_style`` keywords."""
+        """The style the sections show, as a new ``ShapeStyle``."""
         fill = self.fill_color.value() if self.filled.isChecked() else 0
-        return {"stroke_color": self.stroke_color.value(),
-                "stroke_width": self._width,
-                "fill_color": fill,
-                "dash": DASHES[self.dashes.checkedId()][0]}
+        return core.ShapeStyle(
+            stroke_color=self.stroke_color.value(),
+            stroke_width=self._width,
+            fill_color=fill,
+            stroke_style=STROKE_STYLES[self.stroke_styles.checkedId()][0])
 
     def set_width(self, text):
         """Type ``text`` into the width box and finish the edit."""
         self.width_edit.setText(text)
         self._on_width_edited()
 
-    def set_dash(self, key):
-        """Click the chip of the dash pattern ``key``."""
-        keys = [k for k, _label in DASHES]
-        self.dashes.button(keys.index(key)).click()
+    def set_stroke_style(self, value):
+        """Click the chip of the ``StrokeStyle`` ``value``."""
+        self.stroke_styles.button(_stroke_style_index(value)).click()
 
     def _on_width_edited(self):
         text = self.width_edit.text().strip()

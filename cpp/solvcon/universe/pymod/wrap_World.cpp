@@ -12,57 +12,69 @@ namespace solvcon
 namespace python
 {
 
-namespace
+static char const * stroke_style_name(StrokeStyle value)
 {
-
-StrokeDash stroke_dash_from_string(std::string const & name)
-{
-    if (name == "solid")
+    switch (value)
     {
-        return StrokeDash::SOLID;
+    case StrokeStyle::SOLID: return "SOLID";
+    case StrokeStyle::DASH: return "DASH";
+    case StrokeStyle::DOT: return "DOT";
     }
-    if (name == "dash")
-    {
-        return StrokeDash::DASH;
-    }
-    if (name == "dot")
-    {
-        return StrokeDash::DOT;
-    }
-    throw std::invalid_argument("unknown stroke dash '" + name + "'; use solid, dash, or dot");
+    return "SOLID";
 }
 
-char const * stroke_dash_name(StrokeDash dash)
+class SOLVCON_PYTHON_WRAPPER_VISIBILITY WrapShapeStyle
+    : public WrapBase<WrapShapeStyle, ShapeStyle>
 {
-    switch (dash)
-    {
-    case StrokeDash::SOLID: return "solid";
-    case StrokeDash::DASH: return "dash";
-    case StrokeDash::DOT: return "dot";
-    }
-    return "solid";
-}
 
-ShapeStyle make_shape_style(uint32_t stroke_color, float stroke_width, uint32_t fill_color, std::string const & dash)
+public:
+
+    using base_type = WrapBase<WrapShapeStyle, ShapeStyle>;
+    using wrapped_type = typename base_type::wrapped_type;
+
+    friend root_base_type;
+
+protected:
+
+    WrapShapeStyle(pybind11::module & mod, char const * pyname, char const * pydoc);
+
+}; /* end class WrapShapeStyle */
+
+WrapShapeStyle::WrapShapeStyle(pybind11::module & mod, char const * pyname, char const * pydoc)
+    : base_type(mod, pyname, pydoc)
 {
-    if (!(stroke_width >= 0.0f))
-    {
-        throw std::invalid_argument("stroke_width must not be negative");
-    }
-    return ShapeStyle{.stroke_rgba = stroke_color, .stroke_width = stroke_width, .fill_rgba = fill_color, .dash = stroke_dash_from_string(dash)};
-}
+    namespace py = pybind11;
 
-pybind11::dict shape_style_dict(ShapeStyle const & style)
-{
-    pybind11::dict d;
-    d["stroke_color"] = style.stroke_rgba;
-    d["stroke_width"] = style.stroke_width;
-    d["fill_color"] = style.fill_rgba;
-    d["dash"] = stroke_dash_name(style.dash);
-    return d;
-}
+    (*this)
+        .def(
+            py::init<uint32_t, float, uint32_t, StrokeStyle>(),
+            py::arg("stroke_color") = 0,
+            py::arg("stroke_width") = 0.0F,
+            py::arg("fill_color") = 0,
+            py::arg("stroke_style") = StrokeStyle::SOLID)
+        //
+        ;
 
-} /* end namespace */
+    (*this)
+        .def_property("stroke_color", &wrapped_type::stroke_color, &wrapped_type::set_stroke_color)
+        .def_property("stroke_width", &wrapped_type::stroke_width, &wrapped_type::set_stroke_width)
+        .def_property("fill_color", &wrapped_type::fill_color, &wrapped_type::set_fill_color)
+        .def_property("stroke_style", &wrapped_type::stroke_style, &wrapped_type::set_stroke_style)
+        .def_property_readonly("has_fill", &wrapped_type::has_fill)
+        .def(py::self == py::self) // NOLINT(misc-redundant-expression)
+        .def(
+            "__repr__",
+            [](wrapped_type const & self)
+            {
+                return std::format("ShapeStyle(stroke_color={:#010x}, stroke_width={}, fill_color={:#010x}, stroke_style=StrokeStyle.{})",
+                                   self.stroke_color(),
+                                   self.stroke_width(),
+                                   self.fill_color(),
+                                   stroke_style_name(self.stroke_style()));
+            })
+        //
+        ;
+}
 
 class SOLVCON_PYTHON_WRAPPER_VISIBILITY WrapShapePointRefPad
     : public WrapBase<WrapShapePointRefPad, ShapePointRefPad>
@@ -257,36 +269,23 @@ WrapWorld<T> & WrapWorld<T>::wrap_management()
             "the shape and the PointType of the control point on it.")
         .def(
             "set_shape_style",
-            [](wrapped_type & self, int32_t shape_id, uint32_t stroke_color, float stroke_width, uint32_t fill_color, std::string const & dash)
-            {
-                self.set_shape_style(shape_id, make_shape_style(stroke_color, stroke_width, fill_color, dash));
-            },
+            &wrapped_type::set_shape_style,
             py::arg("shape_id"),
-            py::arg("stroke_color") = 0,
-            py::arg("stroke_width") = 0.0f,
-            py::arg("fill_color") = 0,
-            py::arg("dash") = "solid",
-            "Set how a shape is drawn. Colors are packed 0xRRGGBBAA; a stroke "
-            "color of 0 is the theme color, a stroke width of 0 the default "
-            "width, and a fill with zero alpha no fill. dash is solid, dash, "
-            "or dot. Records an undo step.")
+            py::arg("style"),
+            "Set how a shape is drawn. Records an undo step.")
         .def(
             "shape_style",
             [](wrapped_type const & self, int32_t shape_id)
             {
-                return shape_style_dict(self.shape_style(shape_id));
+                return self.shape_style(shape_id);
             },
-            py::arg("shape_id"))
+            py::arg("shape_id"),
+            "A copy of the shape's style. Changing the copy leaves the shape "
+            "as it is; pass it to set_shape_style to apply it.")
         .def(
             "set_default_shape_style",
-            [](wrapped_type & self, uint32_t stroke_color, float stroke_width, uint32_t fill_color, std::string const & dash)
-            {
-                self.set_default_shape_style(make_shape_style(stroke_color, stroke_width, fill_color, dash));
-            },
-            py::arg("stroke_color") = 0,
-            py::arg("stroke_width") = 0.0f,
-            py::arg("fill_color") = 0,
-            py::arg("dash") = "solid",
+            &wrapped_type::set_default_shape_style,
+            py::arg("style"),
             "Set the style each shape added from now on starts with.")
         .def("draw_order", &wrapped_type::draw_order, "Ids of the live shapes, bottom of the stack first.")
         .def("bring_to_front", &wrapped_type::bring_to_front, py::arg("shape_id"))
@@ -297,8 +296,9 @@ WrapWorld<T> & WrapWorld<T>::wrap_management()
             "default_shape_style",
             [](wrapped_type const & self)
             {
-                return shape_style_dict(self.default_shape_style());
-            })
+                return self.default_shape_style();
+            },
+            "A copy of the style new shapes start with.")
         .def(
             "shape_is_live",
             &wrapped_type::shape_is_live,
@@ -643,6 +643,12 @@ void wrap_World(pybind11::module & mod)
         .value("B3CURVE_P2", PointType::B3CURVE_P2)
         .value("B3CURVE_P3", PointType::B3CURVE_P3);
 
+    py::enum_<StrokeStyle>(mod, "StrokeStyle")
+        .value("SOLID", StrokeStyle::SOLID)
+        .value("DASH", StrokeStyle::DASH)
+        .value("DOT", StrokeStyle::DOT);
+
+    WrapShapeStyle::commit(mod, "ShapeStyle", "How a shape is drawn: its stroke and its fill.");
     WrapShapePointRefPad::commit(mod, "ShapePointRefPad", "ShapePointRefPad");
     WrapWorld<float>::commit(mod, "WorldFp32", "WorldFp32");
     WrapWorld<double>::commit(mod, "WorldFp64", "WorldFp64");

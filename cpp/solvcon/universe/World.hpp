@@ -249,16 +249,16 @@ struct RingEntry
 }; /* end struct RingEntry */
 
 /**
- * Dash pattern of a shape's stroke.
+ * Line pattern of a shape's stroke.
  *
  * @ingroup group_geometry
  */
-enum class StrokeDash : uint8_t
+enum class StrokeStyle : uint8_t
 {
     SOLID = 0,
     DASH = 1,
     DOT = 2,
-}; /* end enum class StrokeDash */
+}; /* end enum class StrokeStyle */
 
 /**
  * How a shape is drawn: its stroke and its fill. Colors are packed RGBA,
@@ -268,16 +268,51 @@ enum class StrokeDash : uint8_t
  *
  * @ingroup group_geometry
  */
-struct ShapeStyle
+class ShapeStyle
 {
-    uint32_t stroke_rgba = 0;
-    float stroke_width = 0.0f; ///< In screen pixels.
-    uint32_t fill_rgba = 0;
-    StrokeDash dash = StrokeDash::SOLID;
 
-    bool has_fill() const { return (fill_rgba & 0xFFu) != 0; }
+public:
+
+    ShapeStyle() = default;
+    ShapeStyle(uint32_t stroke_color, float stroke_width, uint32_t fill_color, StrokeStyle stroke_style)
+        : m_stroke_color(stroke_color)
+        , m_fill_color(fill_color)
+        , m_stroke_style(stroke_style)
+    {
+        set_stroke_width(stroke_width);
+    }
+
+    uint32_t stroke_color() const { return m_stroke_color; }
+    void set_stroke_color(uint32_t value) { m_stroke_color = value; }
+
+    float stroke_width() const { return m_stroke_width; }
+    void set_stroke_width(float value);
+
+    uint32_t fill_color() const { return m_fill_color; }
+    void set_fill_color(uint32_t value) { m_fill_color = value; }
+
+    StrokeStyle stroke_style() const { return m_stroke_style; }
+    void set_stroke_style(StrokeStyle value) { m_stroke_style = value; }
+
+    bool has_fill() const { return (m_fill_color & 0xFFU) != 0; }
     bool operator==(ShapeStyle const & other) const = default;
-}; /* end struct ShapeStyle */
+
+private:
+
+    uint32_t m_stroke_color = 0;
+    float m_stroke_width = 0.0F; ///< In screen pixels.
+    uint32_t m_fill_color = 0;
+    StrokeStyle m_stroke_style = StrokeStyle::SOLID;
+}; /* end class ShapeStyle */
+
+inline void ShapeStyle::set_stroke_width(float value)
+{
+    if (!std::isfinite(value) || value < 0.0F)
+    {
+        throw std::invalid_argument(std::format("ShapeStyle: stroke_width must be finite and not negative, got {}", value));
+    }
+    m_stroke_width = value;
+}
 
 /**
  * Lightweight record mapping a shape ID to the segment and curve ranges
@@ -300,7 +335,7 @@ struct ShapeRecord
     /// Oriented bounding box, kept in double whatever the world's value type.
     OrientedBoundBox3d<double> obb;
 
-    ShapeStyle style{}; ///< Stroke and fill the canvas draws the shape with.
+    ShapeStyle style; ///< Stroke and fill the canvas draws the shape with.
 }; /* end struct ShapeRecord */
 
 /**
@@ -995,7 +1030,7 @@ private:
     size_t m_nshape = 0; ///< Count of live (non-DEAD) shapes.
     uint64_t m_state_stamp = 0; ///< Moves on every change; see state_stamp().
     std::unique_ptr<rtree_type> m_rtree; ///< Spatial index for shapes for viewport query.
-    ShapeStyle m_default_style{}; ///< Style given to each new shape.
+    ShapeStyle m_default_style; ///< Style given to each new shape.
 
     /// The kind of an undoable shape change.
     enum class ShapeOp : uint8_t
@@ -1029,7 +1064,9 @@ private:
         // NOLINTNEXTLINE(readability-redundant-member-init)
         ShapePointRefPad refs{}; ///< Points a MOVE_POINTS moved.
 
+        // NOLINTNEXTLINE(readability-redundant-member-init)
         ShapeStyle style_before{}; ///< Style a STYLE change replaced.
+        // NOLINTNEXTLINE(readability-redundant-member-init)
         ShapeStyle style_after{}; ///< Style a STYLE change set.
 
         size_t order_from = 0; ///< Stack position a REORDER moved the shape from.

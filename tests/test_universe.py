@@ -1481,8 +1481,9 @@ class WorldDuplicateShapeTC(unittest.TestCase):
     def test_the_copy_keeps_the_style_and_goes_on_top(self):
         sid = self.w.add_ellipse(0, 0, 2, 1)
         other = self.w.add_line(0, 0, 1, 1)
-        self.w.set_shape_style(sid, stroke_color=0x3D2B1FFF,
-                               fill_color=0xFFFFFFFF, dash="dot")
+        self.w.set_shape_style(sid, solvcon.ShapeStyle(
+            stroke_color=0x3D2B1FFF, fill_color=0xFFFFFFFF,
+            stroke_style=solvcon.StrokeStyle.DOT))
         copy = self.w.duplicate_shape(sid, 1, 1)
         self.assertEqual(self.w.shape_style(copy), self.w.shape_style(sid))
         self.assertEqual(self.w.draw_order(), [sid, other, copy])
@@ -1517,13 +1518,62 @@ class WorldDuplicateShapeTC(unittest.TestCase):
             self.w.duplicate_shape(sid)
 
 
+class ShapeStyleTC(unittest.TestCase):
+    """ShapeStyle: a stroke and a fill, checked as they are set."""
+
+    def test_the_default_draws_with_the_theme(self):
+        style = solvcon.ShapeStyle()
+        self.assertEqual(style.stroke_color, 0)
+        self.assertEqual(style.stroke_width, 0.0)
+        self.assertEqual(style.fill_color, 0)
+        self.assertEqual(style.stroke_style, solvcon.StrokeStyle.SOLID)
+        self.assertFalse(style.has_fill)
+
+    def test_keywords_and_properties(self):
+        style = solvcon.ShapeStyle(stroke_width=2.0,
+                                   stroke_style=solvcon.StrokeStyle.DASH)
+        style.fill_color = 0x11223380
+        self.assertEqual(style.stroke_width, 2.0)
+        self.assertEqual(style.stroke_style, solvcon.StrokeStyle.DASH)
+        self.assertTrue(style.has_fill)
+        style.fill_color = 0x11223300
+        self.assertFalse(style.has_fill)
+
+    def test_equality_compares_every_field(self):
+        style = solvcon.ShapeStyle(stroke_color=0xFF0000FF)
+        self.assertEqual(style, solvcon.ShapeStyle(stroke_color=0xFF0000FF))
+        self.assertNotEqual(style, solvcon.ShapeStyle())
+
+    def test_a_bad_width_raises_and_keeps_the_old_one(self):
+        style = solvcon.ShapeStyle(stroke_width=3.0)
+        for width in (-1.0, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                style.stroke_width = width
+            with self.assertRaises(ValueError):
+                solvcon.ShapeStyle(stroke_width=width)
+        self.assertEqual(style.stroke_width, 3.0)
+
+    def test_a_bad_stroke_style_raises(self):
+        with self.assertRaises(TypeError):
+            solvcon.ShapeStyle(stroke_style="dash")
+
+    def test_repr_shows_colors_in_hex(self):
+        style = solvcon.ShapeStyle(stroke_color=0x3D2B1FFF, stroke_width=4.5,
+                                   fill_color=0xFFFFFFFF,
+                                   stroke_style=solvcon.StrokeStyle.DOT)
+        self.assertEqual(
+            repr(style),
+            "ShapeStyle(stroke_color=0x3d2b1fff, stroke_width=4.5, "
+            "fill_color=0xffffffff, stroke_style=StrokeStyle.DOT)")
+
+
 class WorldShapeStyleTC(unittest.TestCase):
     """set_shape_style: how the canvas draws a shape, with undo."""
 
-    PLAIN = {"stroke_color": 0, "stroke_width": 0.0, "fill_color": 0,
-             "dash": "solid"}
-    INKED = {"stroke_color": 0x3D2B1FFF, "stroke_width": 4.5,
-             "fill_color": 0xFFFFFFFF, "dash": "dot"}
+    PLAIN = solvcon.ShapeStyle()
+    INKED = solvcon.ShapeStyle(stroke_color=0x3D2B1FFF, stroke_width=4.5,
+                               fill_color=0xFFFFFFFF,
+                               stroke_style=solvcon.StrokeStyle.DOT)
 
     def setUp(self):
         self.w = solvcon.WorldFp64()
@@ -1533,11 +1583,18 @@ class WorldShapeStyleTC(unittest.TestCase):
         self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
 
     def test_set_and_read_back(self):
-        self.w.set_shape_style(self.sid, **self.INKED)
+        self.w.set_shape_style(self.sid, self.INKED)
         self.assertEqual(self.w.shape_style(self.sid), self.INKED)
 
+    def test_the_style_read_back_is_a_copy(self):
+        style = self.w.shape_style(self.sid)
+        style.stroke_width = 2.0
+        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
+        self.w.set_shape_style(self.sid, style)
+        self.assertEqual(self.w.shape_style(self.sid).stroke_width, 2.0)
+
     def test_undo_and_redo(self):
-        self.w.set_shape_style(self.sid, **self.INKED)
+        self.w.set_shape_style(self.sid, self.INKED)
         self.w.undo()
         self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
         self.assertTrue(self.w.shape_is_live(self.sid))
@@ -1547,35 +1604,30 @@ class WorldShapeStyleTC(unittest.TestCase):
     def test_edits_in_one_operation_undo_together(self):
         self.w.begin_operation()
         for width in (1.0, 2.0, 3.0):
-            self.w.set_shape_style(self.sid, stroke_width=width)
+            self.w.set_shape_style(self.sid,
+                                   solvcon.ShapeStyle(stroke_width=width))
         self.w.end_operation()
         self.w.undo()
         self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
 
     def test_an_unchanged_style_records_nothing(self):
-        self.w.set_shape_style(self.sid)
+        self.w.set_shape_style(self.sid, self.PLAIN)
         # The only undo step left is the creation of the ellipse.
         self.w.undo()
         self.assertFalse(self.w.shape_is_live(self.sid))
 
     def test_a_style_moves_the_state_stamp(self):
         before = self.w.state_stamp
-        self.w.set_shape_style(self.sid, fill_color=0xFF0000FF)
+        self.w.set_shape_style(self.sid,
+                               solvcon.ShapeStyle(fill_color=0xFF0000FF))
         self.assertNotEqual(self.w.state_stamp, before)
 
     def test_new_shapes_take_the_default_style(self):
-        self.w.set_default_shape_style(**self.INKED)
+        self.w.set_default_shape_style(self.INKED)
         self.assertEqual(self.w.default_shape_style(), self.INKED)
         sid = self.w.add_line(0, 0, 1, 1)
         self.assertEqual(self.w.shape_style(sid), self.INKED)
         # The shape made before keeps its own style.
-        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
-
-    def test_bad_arguments_raise(self):
-        with self.assertRaises(ValueError):
-            self.w.set_shape_style(self.sid, dash="wavy")
-        with self.assertRaises(ValueError):
-            self.w.set_shape_style(self.sid, stroke_width=-1.0)
         self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
 
 

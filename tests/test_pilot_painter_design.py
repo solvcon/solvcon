@@ -241,9 +241,9 @@ class PainterDesignPageTC(unittest.TestCase):
                          _design.DesignPage.EMPTY_TEXT)
 
     def test_stroke_and_fill_show_the_selection_style(self):
-        self.world.set_shape_style(self.sid, stroke_color=0x3D2B1FFF,
-                                   stroke_width=4.5, fill_color=0xFFFFFFFF,
-                                   dash="dot")
+        self.world.set_shape_style(self.sid, solvcon.ShapeStyle(
+            stroke_color=0x3D2B1FFF, stroke_width=4.5, fill_color=0xFFFFFFFF,
+            stroke_style=solvcon.StrokeStyle.DOT))
         self._select(self.sid)
         editor = self.page.appearance
         self.assertTrue(editor.stroke.isEnabled())
@@ -256,13 +256,12 @@ class PainterDesignPageTC(unittest.TestCase):
         editor.set_width("3")
         editor.fill_color.pick(0x112233FF)
         style = self.world.shape_style(self.sid)
-        self.assertEqual(style["stroke_width"], 3.0)
-        self.assertEqual(style["fill_color"], 0x112233FF)
+        self.assertEqual(style.stroke_width, 3.0)
+        self.assertEqual(style.fill_color, 0x112233FF)
         self.assertGreater(self.canvas.repaints, 0)
         self.world.undo()
-        self.assertEqual(self.world.shape_style(self.sid)["fill_color"], 0)
-        self.assertEqual(self.world.shape_style(self.sid)["stroke_width"],
-                         3.0)
+        self.assertEqual(self.world.shape_style(self.sid).fill_color, 0)
+        self.assertEqual(self.world.shape_style(self.sid).stroke_width, 3.0)
 
     def test_a_color_with_the_top_bit_set_reaches_the_selection(self):
         # 0xRRGGBBAA with a red of 0x80 or more overflows a signed 32-bit
@@ -273,18 +272,20 @@ class PainterDesignPageTC(unittest.TestCase):
         editor.stroke_color.pick(0xFF0000FF)
         editor.fill_color.pick(0x80FF00FF)
         style = self.world.shape_style(self.sid)
-        self.assertEqual(style["stroke_color"], 0xFF0000FF)
-        self.assertEqual(style["fill_color"], 0x80FF00FF)
+        self.assertEqual(style.stroke_color, 0xFF0000FF)
+        self.assertEqual(style.fill_color, 0x80FF00FF)
 
     def test_with_nothing_selected_the_edit_sets_new_shapes(self):
         editor = self.page.appearance
         self.assertEqual(editor.target.text(),
                          _design.DesignPage.DEFAULT_TARGET)
-        editor.set_dash("dash")
-        self.assertEqual(self.world.default_shape_style()["dash"], "dash")
-        self.assertEqual(self.world.shape_style(self.sid)["dash"], "solid")
+        dash = solvcon.StrokeStyle.DASH
+        editor.set_stroke_style(dash)
+        self.assertEqual(self.world.default_shape_style().stroke_style, dash)
+        self.assertEqual(self.world.shape_style(self.sid).stroke_style,
+                         solvcon.StrokeStyle.SOLID)
         sid = self.world.add_line(0, 0, 1, 1)
-        self.assertEqual(self.world.shape_style(sid)["dash"], "dash")
+        self.assertEqual(self.world.shape_style(sid).stroke_style, dash)
 
     def test_a_bad_width_is_dropped(self):
         self._select(self.sid)
@@ -293,17 +294,17 @@ class PainterDesignPageTC(unittest.TestCase):
             with self.subTest(text=text):
                 editor.set_width(text)
                 self.assertEqual(
-                    self.world.shape_style(self.sid)["stroke_width"], 0.0)
+                    self.world.shape_style(self.sid).stroke_width, 0.0)
                 self.assertEqual(editor.width_edit.text(), "")
 
     def test_the_fill_chips_turn_the_fill_on_and_off(self):
         self._select(self.sid)
         editor = self.page.appearance
         editor.filled.click()
-        self.assertEqual(self.world.shape_style(self.sid)["fill_color"],
+        self.assertEqual(self.world.shape_style(self.sid).fill_color,
                          0xFFFFFFFF)
         editor.no_fill.click()
-        self.assertEqual(self.world.shape_style(self.sid)["fill_color"], 0)
+        self.assertEqual(self.world.shape_style(self.sid).fill_color, 0)
 
     def test_arrange_moves_the_selection_in_the_stack(self):
         above = self.world.add_circle(0, 0, 1)
@@ -364,15 +365,32 @@ class PainterArrangeMenuTC(unittest.TestCase):
                 self.assertEqual(action.text(), label)
                 self.assertEqual(action.shortcut().toString(), key)
 
-    def test_an_item_moves_the_selection(self):
+    def test_each_item_moves_the_selection(self):
+        # A new canvas takes the manager's draw tool, and a draw tool
+        # refuses a selection. An earlier test in the same pilot may have
+        # left one, so pick the select tool and restore the old one after.
+        self.addCleanup(self.mgr.setDrawTool, self.mgr.drawTool)
         widget = self.mgr.add2DWidget()
-        world = solvcon.WorldFp64()
-        below = world.add_rectangle(0, 0, 1, 1)
-        above = world.add_circle(0, 0, 1)
-        widget.updateWorld(world)
-        widget.selectedShape = below
-        self.mgr.menu_model.action("canvas.arrange.bring_to_front").trigger()
-        self.assertEqual(world.draw_order(), [above, below])
+        self.mgr.setDrawTool("select")
+        # Five shapes, bottom first, with the middle one selected: two
+        # above and two below it give each move a stack of its own.
+        stacks = {
+            "bring_to_front": [0, 1, 3, 4, 2],
+            "bring_forward": [0, 1, 3, 2, 4],
+            "send_backward": [0, 2, 1, 3, 4],
+            "send_to_back": [2, 0, 1, 3, 4],
+        }
+        for how, _label, _key in _design.ARRANGE:
+            with self.subTest(how=how):
+                world = solvcon.WorldFp64()
+                shapes = [world.add_circle(x, 0, 1) for x in range(5)]
+                widget.updateWorld(world)
+                widget.selectedShape = shapes[2]
+                self.assertEqual(widget.selectedShape, shapes[2])
+                self.mgr.menu_model.action(
+                    "canvas.arrange." + how).trigger()
+                self.assertEqual(world.draw_order(),
+                                 [shapes[i] for i in stacks[how]])
 
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:

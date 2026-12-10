@@ -343,11 +343,11 @@ class DesignPage(PaletteStyled):
             world = None if widget is None else widget.world
             if world is None:
                 return None
-            return (-1, tuple(sorted(world.default_shape_style().items())))
+            return (-1, world.default_shape_style())
         return (shape, world.shape_type_of(shape),
                 tuple((corner.x, corner.y)
                       for corner in world.shape_obb(shape).corners()),
-                tuple(sorted(world.shape_style(shape).items())))
+                world.shape_style(shape))
 
     def _selection(self):
         """The active canvas, its world, and its live selection.
@@ -418,11 +418,11 @@ class DesignPage(PaletteStyled):
             world = None if widget is None else widget.world
             if world is None:
                 return
-            world.set_default_shape_style(**style)
+            world.set_default_shape_style(style)
         else:
             world.begin_operation()
             try:
-                world.set_shape_style(shape, **style)
+                world.set_shape_style(shape, style)
             finally:
                 world.end_operation()
             widget.requestRepaint()
