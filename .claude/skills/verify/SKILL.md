@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Verify that a code change works through the real running application and observable acceptance criteria. Use when the user invokes $verify or asks for end-to-end confirmation beyond unit tests, lint, or type checks.
+description: Verify that a code change works through the real running application and observable acceptance criteria. Use when the user invokes `verify` or asks for end-to-end confirmation beyond unit tests, lint, or type checks.
 ---
 
 # Verify

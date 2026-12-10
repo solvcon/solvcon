@@ -72,7 +72,7 @@ removed or separated out.
 
 Build the docs (`make html` in `doc/`, which runs doxygen then Sphinx) and
 serve `doc/build/html` on the trusted network with a session-tied watchdog
-via `doc/contrib/serve-docs.sh <trusted-ip> --launcher-pid <claude-pid>` (the
+via `doc/contrib/serve-docs.sh <trusted-ip> --launcher-pid <agent-pid>` (the
 `serve-docs` skill owns this flow). The page lands at
 `http://<ip>:<port>/devplan/<name>/index.html`. Report the URL early and
 re-report it after every rebuild so the user can review as you work.

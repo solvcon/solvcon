@@ -1,6 +1,6 @@
 ---
 name: serve-docs
-description: Build the solvcon Sphinx docs and serve them on specified network with guaranteed teardown when the Claude session ends. Use when the user asks to build and serve the documentation, preview the docs, or share the rendered docs online.
+description: Build the solvcon Sphinx docs and serve them on specified network with guaranteed teardown when the agent session ends. Use when the user asks to build and serve the documentation, preview the docs, or share the rendered docs online.
 ---
 
 # Serve Docs (solvcon)
@@ -8,7 +8,7 @@ description: Build the solvcon Sphinx docs and serve them on specified network w
 Build `doc/build/html` and serve it on the network interface specified by the
 user so they can open it from another machine, usually on a trusted
 network, with a watchdog that shuts the server down within a few seconds of the
-Claude session ending. CI builds the docs in the nightly run, and on a pull
+agent session ending. CI builds the docs in the nightly run, and on a pull
 request only when the `SCGH_FORCE_DOC` variable is `enable`, so always build
 before serving.
 
@@ -50,14 +50,24 @@ The script ties the server's lifetime to a launcher PID and tears the server
 down when that process exits. Its default launcher is its own parent, which
 is useless here because each command runs in a throwaway shell, so pass the
 real session with `--launcher-pid`: the launcher is the nearest ancestor
-process named `claude`, found by climbing `PPid` in `/proc/<pid>/status` from
-the shell's parent. Invoke it as
-`doc/contrib/serve-docs.sh <bind-ip> --launcher-pid <pid>` (add the port as a
-second positional argument to pin it).
+that is the agent session (`claude`, `codex`, or `cursor-agent`).
+`agent-pid.sh` in this skill's directory climbs the process tree with `ps`,
+on Linux and macOS, and prints that PID. Invoke it as
+`doc/contrib/serve-docs.sh <bind-ip> --launcher-pid "$(.claude/skills/serve-docs/agent-pid.sh)"`
+(add the port as a second positional argument to pin it).
 
-The script binds `python3 -m http.server` to that address, starts a watchdog
-that kills the server within about half a minute of the launcher exiting,
-probes the URL with curl, and prints it. Report that
+The helper fails, and the server does not start, when no ancestor ends with
+the session. The Cursor editor and the shared Codex hosts (`codex
+app-server`, `codex agents`, `cursor-agent worker`) outlive a chat, so it
+stops at them; do not substitute their PIDs. It also refuses a session
+whose command line names such a host anywhere, even inside its prompt,
+because `ps` loses the argument boundaries. Codex's sandbox
+denies `ps` (exit status 2) and can deny the network bind, so run both
+outside it.
+
+The script starts a watchdog that runs `python3 -m http.server` on that
+address as its own child and kills it within about half a minute of the
+launcher exiting. The script then probes the URL with curl and prints it. Report that
 `http://<trusted-network-ip>:<port>/` URL to the user.
 
 Report the URL again after every rebuild: the server serves straight from
@@ -69,8 +79,11 @@ DNS record, use it.
 
 The watchdog guarantees teardown: the server is killed within about half a
 minute of the session process exiting, so nothing is left listening after
-the session ends. To stop it earlier in the same session, kill the server
-PID the script printed (or `pkill -f "http.server <port>"`). A `SessionEnd`
+the session ends. The watchdog follows the agent process, not one chat: a
+new chat in the same CLI (`/new`, `/clear`) keeps the process and the
+server alive, so stop the server before starting one. To stop it earlier,
+run the `kill <watchdog-pid>` command the script printed; the watchdog stops
+the server at once and exits. A `SessionEnd`
 hook is a weaker backstop only, because a mid-session settings edit may not
 reload; the watchdog is the primary mechanism.
 
@@ -79,14 +92,16 @@ reload; the watchdog is the primary mechanism.
 - **Keep the serving logic in the script.** `doc/contrib/serve-docs.sh` is
   reviewable, checked-in code; do not inline a copy of it back into this
   skill. Read it before trusting it.
-- **Do not switch the script to `setsid`.** With job control setsid forks, so
-  `$!` is the dead parent, not the python PID, which breaks both the watchdog
-  and any explicit kill. The script uses `nohup ... &` then `disown` on
-  purpose.
+- **Keep the server a child of the watchdog.** The watchdog tracks its own
+  child by job, so it never leaves the server unsupervised and never signals
+  a reused PID. The script starts the watchdog with `nohup ... &` under
+  `set -m`, so the watchdog and the server get their own process group: the
+  Cursor CLI kills the process group of a command when the command ends.
+  Do not use `setsid` instead; it forks, so `$!` is a dead parent.
 - **Pass `--launcher-pid`.** The script's default launcher is its parent
   shell, a throwaway per-command shell here; without the real session PID the
-  watchdog would kill the server almost immediately. Pass the nearest
-  `claude` ancestor's PID.
+  watchdog would kill the server almost immediately. Pass the PID that
+  `agent-pid.sh` prints.
 - **Bind to the specified network IP, not an all-interfaces address.**
   Binding to all interfaces exposes the server on the local LAN.
   `http.server` is unauthenticated, so anyone who can reach the bound address

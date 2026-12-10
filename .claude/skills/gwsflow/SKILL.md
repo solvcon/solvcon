@@ -22,11 +22,13 @@ rules the workflow itself depends on.
 The user names them, usually at the start. Ask for any that are missing
 before the first write.
 
-- **Worktree and session branch**: `.claude/worktrees/<session>`, branch
-  `<session>`. "Rebase to master" applies to it.
+- **Worktree and session branch**: the session worktree (see `worktree`),
+  branch `<session>`. "Rebase to master" applies to it.
 - **Note doc**: one Google Doc per session. Its first tab is the user's.
-  Write the resume command there (`claude --resume <session-id>`, run from
-  the worktree) when asked, and leave the user's own text alone.
+  Write the resume command there when asked, run from the worktree:
+  `claude --resume <session-id>`, `codex resume <session-id>`, or
+  `cursor-agent --resume <session-id>`, for the agent in use. Leave the
+  user's own text alone.
 - **Upload folder**: the folder that encloses the note doc, or a subfolder
   the user names in it. Every snapshot, chart, and screenshot goes here.
 - **Slide deck**: where schematics are drawn (see
@@ -127,7 +129,8 @@ Run them with `--help` for the spec format.
 
 ## Rules
 
-- Title the tabs you author `claude MMDD <topic>`, where MMDD is the month
+- Title the tabs you author `<agent> MMDD <topic>`, where `<agent>` is
+  `claude`, `codex`, or `cursor` for the agent in use and MMDD is the month
   and day the tab was created (`claude 0315 mesh review`). Edit the existing
   tab for a follow-up instead of adding a tab, unless the user asks for a new
   one.
