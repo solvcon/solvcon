@@ -28,8 +28,30 @@ constexpr float DEPTH_NUDGE = 2.0e-6f;
 RScreenLines::RScreenLines(StaticMesh const & mh, SimpleCollector<uint32_t> const & ends, float width)
     : m_width(width)
 {
-    auto node = [&mh](uint32_t ind, size_t dim) -> float
-    { return (dim < mh.ndim()) ? static_cast<float>(mh.ndcrd(ind, dim)) : 0.0f; };
+    buildEdges(mh.ndcrd(), ends);
+}
+
+RScreenLines::RScreenLines(SimpleArray<float> const & vertices, SimpleArray<uint32_t> const & quads, float width)
+    : m_width(width)
+{
+    SimpleCollector<uint32_t> ends;
+    ends.reserve(quads.shape(0) * 8);
+    for (ssize_t ifc = 0; ifc < quads.shape(0); ++ifc)
+    {
+        for (size_t corner = 0; corner < 4; ++corner)
+        {
+            ends.push_back(quads(ifc, corner));
+            ends.push_back(quads(ifc, (corner + 1) % 4));
+        }
+    }
+    buildEdges(vertices, ends);
+}
+
+template <typename T>
+void RScreenLines::buildEdges(SimpleArray<T> const & coords, SimpleCollector<uint32_t> const & ends)
+{
+    auto node = [&coords](uint32_t ind, ssize_t dim) -> float
+    { return (dim < coords.shape(1)) ? static_cast<float>(coords(ind, dim)) : 0.0f; };
 
     std::set<std::pair<uint32_t, uint32_t>> drawn;
     for (size_t ie = 0; ie + 1 < ends.size(); ie += 2)

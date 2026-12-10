@@ -43,6 +43,9 @@ public:
     /// edge; an edge listed twice is drawn once.
     RScreenLines(StaticMesh const & mh, SimpleCollector<uint32_t> const & ends, float width);
 
+    /// Draw each indexed XYZ quad's perimeter with the given width in logical pixels.
+    RScreenLines(SimpleArray<float> const & vertices, SimpleArray<uint32_t> const & quads, float width);
+
     bool hasGeometry() const { return m_indices.size() > 0; }
 
     /// The width of the lines in logical pixels.
@@ -65,6 +68,9 @@ protected:
     bool depthWrite() const override { return false; }
 
 private:
+
+    template <typename T>
+    void buildEdges(SimpleArray<T> const & coords, SimpleCollector<uint32_t> const & ends);
 
     float m_width;
 

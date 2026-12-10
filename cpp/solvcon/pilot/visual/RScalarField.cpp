@@ -5,6 +5,8 @@
 
 #include <solvcon/pilot/visual/RScalarField.hpp> // Must be the first include.
 
+#include <algorithm>
+#include <array>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -19,8 +21,6 @@ RScalarField::RScalarField(
     RColormap colormap)
     : m_colormap(std::move(colormap))
 {
-    // Require (nvert, 3) vertices, a matching (nvert,) scalar table, and
-    // (ntri, 3) triangle indices; mismatches would feed malformed buffers.
     if (vertices.ndim() != 2 || vertices.shape(1) != 3)
     {
         throw std::invalid_argument("RScalarField: vertices must have shape (nvert, 3)");
@@ -29,14 +29,16 @@ RScalarField::RScalarField(
     {
         throw std::invalid_argument("RScalarField: scalars must have shape (nvert,) matching vertices");
     }
-    if (indices.ndim() != 2 || indices.shape(1) != 3)
+    if (indices.ndim() != 2 || (indices.shape(1) != 3 && indices.shape(1) != 4))
     {
-        throw std::invalid_argument("RScalarField: indices must have shape (ntri, 3)");
+        throw std::invalid_argument("RScalarField: indices must have three or four columns");
     }
 
     size_t const nvert = vertices.shape(0);
-    size_t const ntri = indices.shape(0);
-    if (0 == nvert || 0 == ntri)
+    size_t const nface = indices.shape(0);
+    size_t const corners = indices.shape(1);
+    m_has_quad_edges = corners == 4;
+    if (0 == nvert || 0 == nface)
     {
         return;
     }
@@ -70,17 +72,23 @@ RScalarField::RScalarField(
     m_lo = QVector3D(lo[0], lo[1], lo[2]);
     m_hi = QVector3D(hi[0], hi[1], hi[2]);
 
-    m_indices.reserve(ntri * 3);
-    for (size_t i = 0; i < ntri; ++i)
+    m_indices.reserve(nface * (corners - 2) * 3);
+    for (size_t ifc = 0; ifc < nface; ++ifc)
     {
-        for (size_t k = 0; k < 3; ++k)
+        std::array<uint32_t, 4> nodes{};
+        for (size_t corner = 0; corner < corners; ++corner)
         {
-            uint32_t const idx = indices(i, k);
-            if (idx >= nvert)
+            nodes[corner] = indices(ifc, corner);
+            if (nodes[corner] >= nvert)
             {
-                throw std::invalid_argument("RScalarField: triangle index out of range [0, nvert)");
+                throw std::invalid_argument("RScalarField: face index out of range [0, nvert)");
             }
-            m_indices.push_back(idx);
+        }
+        for (size_t corner = 1; corner + 1 < corners; ++corner)
+        {
+            m_indices.push_back(nodes[0]);
+            m_indices.push_back(nodes[corner]);
+            m_indices.push_back(nodes[corner + 1]);
         }
     }
 

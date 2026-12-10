@@ -152,10 +152,12 @@ public:
         SimpleArray<float> const & colors,
         SimpleArray<uint32_t> const & indices);
 
-    /// Replace the scalar field: triangles from a vertex table (nvert, 3), a
-    /// per-vertex scalar table (nvert,), and a triangle index table
-    /// (ntri, 3), colored on the GPU through the active colormap LUT.
-    /// Swappable at runtime.
+    /**
+     * Draw indexed triangles or quads in XYZ, colored by a per-vertex scalar.
+     * Supply vertices (nvert, 3), scalars (nvert,), and face indices in perimeter order.
+     * Use (nface, 3) for triangles or (nface, 4) for quads. Quads must be convex.
+     * Wireframe mode shows quad edges.
+     */
     void updateScalarField(
         SimpleArray<float> const & vertices,
         SimpleArray<float> const & scalars,
@@ -451,10 +453,12 @@ private:
     RDrawable * m_mesh_frame = nullptr;
     RDrawable * m_mesh_points = nullptr;
     RDrawable * m_field = nullptr;
+    RDrawable * m_field_edges = nullptr;
     RScalarField * m_scalar_field = nullptr; ///< m_field when it is scalar.
 
     // Per-style show flags; any combination may be on at once. Only the
     // wireframe is on by default, so a fresh viewer looks unchanged.
+    float m_mesh_opacity = 1.0f;
     bool m_show_surface = false;
     bool m_show_wireframe = true;
     bool m_show_points = false;
@@ -524,6 +528,8 @@ void RDomainWidget::installField(std::unique_ptr<FieldT> field)
     QVector3D const framed_hi = m_field_hi;
 
     // Drop the previous field and replace it; the field is swappable.
+    m_scene.removeDrawable(m_field_edges);
+    m_field_edges = nullptr;
     m_scene.removeDrawable(m_field);
     m_field = nullptr;
     m_scalar_field = nullptr;
