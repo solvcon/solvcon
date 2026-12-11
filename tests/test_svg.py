@@ -1345,11 +1345,98 @@ class SvgAddToWorldTC(SvgParserTB):
         self.assertIsNone(path.add_to_world(self.w))
         self.assertEqual(self.w.nshape, 0)
 
-    def test_non_path_falls_back(self):
-        line = svg.ELine(attrib={'x1': '0', 'y1': '0', 'x2': '1', 'y2': '1'})
-        self.assertIsNone(line.add_to_world(self.w))
+    def assert_bbox(self, sid, expected):
+        bb = self.w.shape_bbox(sid)
+        got = (bb.min_x, bb.min_y, bb.max_x, bb.max_y)
+        self.assertEqual(len(got), len(expected))
+        for g, e in zip(got, expected):
+            self.assertAlmostEqual(g, e)
+
+    def test_line(self):
+        line = svg.ELine(attrib={'x1': '1', 'y1': '2', 'x2': '3', 'y2': '4'})
+        sid = line.add_to_world(self.w, flip_y=True)
+        self.assertEqual(self.w.shape_type_of(sid), "line")
+        s = self.w.segment(0)
+        self.assertEqual((s.x0, s.y0, s.x1, s.y1), (1, -2, 3, -4))
+
+    def test_polyline(self):
+        pl = svg.EPolyline(attrib={'points': "0,0 2,0 2,1 3,1"})
+        sid = pl.add_to_world(self.w)
+        self.assertEqual(self.w.shape_type_of(sid), "polyline")
+        self.assertEqual(self.w.nsegment, 3)
+
+    def test_polygon_rewound_ccw(self):
+        # Clockwise in SVG coordinates: becomes counter-clockwise after the
+        # y-flip, and the opposite without it. Both must be accepted.
+        for flip_y in (False, True):
+            w = core.WorldFp64()
+            pg = svg.EPolygon(attrib={'points': "0,0 0,2 2,2 2,0"})
+            sid = pg.add_to_world(w, flip_y=flip_y)
+            self.assertEqual(w.shape_type_of(sid), "polygon")
+            self.assertEqual(w.nsegment, 4)
+
+    def test_polygon_drops_closing_point(self):
+        pg = svg.EPolygon(attrib={'points': "0,0 2,0 2,2 0,0"})
+        sid = pg.add_to_world(self.w)
+        self.assertEqual(self.w.shape_type_of(sid), "polygon")
+        self.assertEqual(self.w.nsegment, 3)
+
+    def test_polygon_degenerate_falls_back(self):
+        pg = svg.EPolygon(attrib={'points': "0,0 1,0 2,0"})
+        self.assertIsNone(pg.add_to_world(self.w))
         self.assertEqual(self.w.nshape, 0)
-        self.assertEqual(self.w.nsegment, 1)
+        self.assertEqual(self.w.nsegment, 3)
+
+    def test_rectangle(self):
+        rect = svg.ERectangle(attrib={'x': '1', 'y': '2', 'width': '3',
+                                      'height': '4'})
+        sid = rect.add_to_world(self.w, flip_y=True)
+        self.assertEqual(self.w.shape_type_of(sid), "rectangle")
+        self.assert_bbox(sid, (1, -6, 4, -2))
+
+    def test_rectangle_rotated_is_polygon(self):
+        rect = svg.ERectangle(attrib={'width': '2', 'height': '1'},
+                              transform_chain=[svg.Rotate(90)])
+        sid = rect.add_to_world(self.w)
+        self.assertEqual(self.w.shape_type_of(sid), "polygon")
+        self.assert_bbox(sid, (-1, 0, 0, 2))
+
+    def test_rectangle_empty(self):
+        rect = svg.ERectangle(attrib={'width': '0', 'height': '1'})
+        self.assertIsNone(rect.add_to_world(self.w))
+        self.assertEqual(self.w.nshape, 0)
+
+    def test_circle(self):
+        c = svg.ECircle(attrib={'cx': '1', 'cy': '2', 'r': '3'},
+                        transform_chain=[svg.Translate(10, 0)])
+        sid = c.add_to_world(self.w, flip_y=True)
+        self.assertEqual(self.w.shape_type_of(sid), "circle")
+        self.assert_bbox(sid, (8, -5, 14, 1))
+
+    def test_circle_scaled_unequally_is_ellipse(self):
+        c = svg.ECircle(attrib={'r': '1'}, transform_chain=[svg.Scale(2, 1)])
+        sid = c.add_to_world(self.w)
+        self.assertEqual(self.w.shape_type_of(sid), "ellipse")
+        self.assert_bbox(sid, (-2, -1, 2, 1))
+
+    def test_ellipse(self):
+        e = svg.EEllipse(attrib={'cx': '1', 'cy': '2', 'rx': '3', 'ry': '1'})
+        sid = e.add_to_world(self.w, flip_y=True)
+        self.assertEqual(self.w.shape_type_of(sid), "ellipse")
+        self.assert_bbox(sid, (-2, -3, 4, -1))
+
+    def test_ellipse_rotated_is_path(self):
+        e = svg.EEllipse(attrib={'rx': '2', 'ry': '1'},
+                         transform_chain=[svg.Rotate(30)])
+        sid = e.add_to_world(self.w)
+        self.assertEqual(self.w.shape_type_of(sid), "path")
+        self.assertEqual(self.w.nbezier, 4)
+
+    def test_shapes_are_editable(self):
+        rect = svg.ERectangle(attrib={'width': '1', 'height': '1'})
+        sid = rect.add_to_world(self.w)
+        self.w.translate_shape(sid, 5, 0)
+        self.assert_bbox(sid, (5, 0, 6, 1))
 
 
 class SvgFileTC(SvgParserTB):

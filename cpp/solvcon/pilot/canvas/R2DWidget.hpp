@@ -76,13 +76,20 @@ public:
     void setSelectedShape(int32_t shape_id);
 
     /**
-     * Id of the path shown in node-edit mode with its nodes and handles, or
-     * -1 when the mode is off. Double-click or Enter on a path enters it; Esc
-     * or a click outside the path leaves it.
+     * Copy the selected shape a short step down and to the right on screen
+     * and select the copy, returning its id. Returns -1 and does nothing
+     * without a selection or while a drag is under way.
+     */
+    int32_t duplicateSelection();
+
+    /**
+     * Id of the shape shown in node-edit mode with its nodes and handles, or
+     * -1 when the mode is off. Double-click or Enter on a shape enters it; Esc
+     * or a click outside the shape leaves it.
      */
     int32_t editingShape() const;
 
-    /// Enter node-edit mode on a live path, or leave it with a negative id. Other ids are ignored.
+    /// Enter node-edit mode on a live shape, or leave it with a negative id. Other ids are ignored.
     void setEditingShape(int32_t shape_id);
 
     /**
@@ -168,6 +175,11 @@ public:
     /// Hook for subsequent stages; current implementation triggers a repaint.
     void requestRepaint() { update(); }
 
+signals:
+
+    /// Emitted when the canvas switches its own tool, as it does to select after a shape is drawn.
+    void drawToolChanged(QString const & name);
+
 protected:
 
     void paintEvent(QPaintEvent * event) override;
@@ -176,6 +188,7 @@ protected:
     void mouseMoveEvent(QMouseEvent * event) override;
     void mouseReleaseEvent(QMouseEvent * event) override;
     void mouseDoubleClickEvent(QMouseEvent * event) override;
+    void leaveEvent(QEvent * event) override;
     void keyPressEvent(QKeyEvent * event) override;
     void resizeEvent(QResizeEvent * event) override;
 
@@ -195,13 +208,20 @@ private:
      */
     void paintSelection(QPainter & painter) const;
 
+    /// Move the selection one arrow-key step along `key`, or ten with `far`, as one undo step.
+    void nudgeSelection(int key, bool far);
+
     /**
      * Paint the node-edit path's handle lines, handle knobs, and node markers;
      * a no-op unless node-edit mode is on.
      */
     void paintNodeEdit(QPainter & painter) const;
 
-    /// True when `shape_id` is a live path that node-edit mode can show.
+    /**
+     * True when `shape_id` is a live shape with segments or curves, which
+     * node-edit mode can show. Moving a node of a rectangle or an ellipse
+     * turns it into a polygon or a path (see World::move_shape_points).
+     */
     bool isEditable(int32_t shape_id) const;
 
     /// A distinct node of the node-edit path and one control point at it.
@@ -262,8 +282,47 @@ private:
      */
     Point3dFp64 selectionCenterWorld() const;
 
-    /// True when `screen_pos` lands on the selection's rotate handle.
+    /**
+     * True when a press at `screen_pos` rotates the selection: on its rotate
+     * handle, or just outside a corner of its box.
+     */
     bool isOnRotateHandle(QPointF const & screen_pos) const;
+
+    /// True while the select tool shows the box handles of a live selection.
+    bool hasHandles() const;
+
+    /// The corners of the selection's oriented bounding box, on screen.
+    QPolygonF selectionBoxScreen() const;
+
+    /// The corner of the selection box whose scale handle `screen_pos` lands on, or -1.
+    int scaleCornerAt(QPointF const & screen_pos) const;
+
+    /// Screen direction, in radians (y down), from the selection's center to `screen_pos`.
+    double angleFromSelectionCenter(QPointF const & screen_pos) const;
+
+    /// What a handle cursor tells a drag will do.
+    enum class HandleCursor
+    {
+        None, ///< No handle cursor; the tool's own shows.
+        Rotate, ///< A curved double arrow.
+        Scale, ///< A straight double arrow.
+    };
+
+    /// Show the `kind` handle cursor, turned to face `angle` (screen radians).
+    void showHandleCursor(HandleCursor kind, double angle);
+
+    /// Put back the tool's own cursor if a handle cursor shows.
+    void dropHandleCursor();
+
+    /// Show the handle cursor for where a press at `screen_pos` would go, or drop it.
+    void updateHoverCursor(QPointF const & screen_pos);
+
+    /**
+     * Scale the selection about the scale pivot so the dragged corner lands
+     * at world point (wx, wy), or as near as the box's sides allow. With
+     * `keep_ratio` both sides scale by the larger factor.
+     */
+    void scaleSelectionTo(double wx, double wy, bool keep_ratio);
 
     /**
      * Close the world's compound operation that brackets a move, rotate,
@@ -285,6 +344,7 @@ private:
         View, ///< Panning the view.
         Move, ///< Translating the selected shape.
         Rotate, ///< Rotating the selected shape about a fixed pivot.
+        Scale, ///< Scaling the selected shape from one corner of its box.
         Node, ///< Moving the selected nodes of the node-edit path.
         Handle, ///< Moving the selected handle of the node-edit path.
     };
@@ -309,7 +369,7 @@ private:
     Point3dFp64 m_draw_current{0.0, 0.0}; ///< Live pointer, world coordinates.
 
     int32_t m_selected = -1; ///< Select-tool selected shape id, or -1.
-    int32_t m_editing = -1; ///< Path shown in node-edit mode, or -1.
+    int32_t m_editing = -1; ///< Shape shown in node-edit mode, or -1.
     small_vector<ShapePointRef> m_edit_nodes; ///< One control point at each selected node.
     std::optional<ShapePointRef> m_edit_handle; ///< Selected curve handle, if any.
     ShapePointRefPad m_edit_dragging_points; ///< Control points the Node or Handle drag moves.
@@ -317,6 +377,11 @@ private:
     Point3dFp64 m_move_last{0.0, 0.0}; ///< Previous pointer, world coordinates (Move, Node, Handle).
     Point3dFp64 m_rotate_center{0.0, 0.0}; ///< Rotation pivot, world coordinates (Rotate).
     double m_rotate_last_angle = 0.0; ///< Previous pointer angle about pivot.
+    int m_scale_corner = 0; ///< Box corner a Scale drag holds.
+    double m_scale_px = 0.0; ///< Scale pivot, the opposite corner, world coordinates (Scale).
+    double m_scale_py = 0.0;
+    HandleCursor m_handle_cursor = HandleCursor::None; ///< Handle cursor shown, if any.
+    double m_handle_cursor_angle = 0.0; ///< Screen angle the shown handle cursor faces, radians.
 
 }; /* end class R2DWidget */
 

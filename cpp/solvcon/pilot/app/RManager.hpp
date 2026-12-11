@@ -133,6 +133,7 @@ private:
      */
     void undoCanvas() const;
     void redoCanvas() const;
+    void duplicateCanvas() const;
 
     std::function<void()> createCameraMovementItemHandler(const std::function<void(RDomainWidget *)> &) const;
 

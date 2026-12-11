@@ -1366,6 +1366,423 @@ class WorldMovePointsTC(unittest.TestCase):
             self.w.move_shape_points(self.sid, self.SHARED_NODE, 1, 1)
 
 
+class WorldMovePointsRetypeTC(unittest.TestCase):
+    """move_shape_points on a shape whose type fixes its geometry: the
+    shape takes the general type its new geometry still fits."""
+
+    # The corner (2, 1) of add_rectangle(0, 0, 2, 1), where its second
+    # segment ends and its third begins.
+    CORNER = _refs((1, PT.SEGMENT_P1), (2, PT.SEGMENT_P0))
+
+    def setUp(self):
+        self.w = solvcon.WorldFp64()
+
+    def _corners(self, sid):
+        return [list(v) for v in self.w.shape_rings(sid)[0]["vertices"]]
+
+    def test_a_rectangle_becomes_a_polygon(self):
+        sid = self.w.add_rectangle(0, 0, 2, 1)
+        self.w.move_shape_points(sid, self.CORNER, 1, 1)
+        self.assertEqual(self.w.shape_type_of(sid), "polygon")
+        rings = self.w.shape_rings(sid)
+        self.assertEqual(len(rings), 1)
+        self.assertEqual(rings[0]["role"], "outer")
+        self.assertEqual(self._corners(sid),
+                         [[0, 0], [2, 0], [3, 2], [0, 1]])
+
+    def test_a_square_becomes_a_polygon(self):
+        sid = self.w.add_square(0, 0, 1)
+        self.w.move_shape_points(sid, _refs((0, PT.SEGMENT_P0)), 1, 0)
+        self.assertEqual(self.w.shape_type_of(sid), "polygon")
+
+    def test_an_ellipse_and_a_circle_become_paths(self):
+        for sid in (self.w.add_ellipse(0, 0, 2, 1),
+                    self.w.add_circle(5, 0, 1)):
+            self.w.move_shape_points(sid, _refs((0, PT.B3CURVE_P1)), 0, 1)
+            self.assertEqual(self.w.shape_type_of(sid), "path")
+
+    def test_other_types_keep_their_type(self):
+        shapes = {
+            "line": self.w.add_line(0, 0, 1, 0),
+            "polyline": self.w.add_polyline([[0, 0], [1, 0], [1, 1]]),
+            "polygon": self.w.add_polygon([[0, 0], [1, 0], [1, 1]]),
+            "triangle": self.w.add_triangle(0, 0, 1, 0, 0, 1),
+        }
+        for name, sid in shapes.items():
+            self.w.move_shape_points(sid, _refs((0, PT.SEGMENT_P0)), 1, 1)
+            self.assertEqual(self.w.shape_type_of(sid), name)
+
+    def test_undo_restores_the_type_and_redo_retypes(self):
+        sid = self.w.add_rectangle(0, 0, 2, 1)
+        before = self._corners_of_segments()
+        self.w.begin_operation()
+        for _ in range(3):
+            self.w.move_shape_points(sid, self.CORNER, 1, 0)
+        self.w.end_operation()
+        after = self._corners_of_segments()
+
+        self.w.undo()
+        self.assertEqual(self.w.shape_type_of(sid), "rectangle")
+        self.assertEqual(self._corners_of_segments(), before)
+        self.w.redo()
+        self.assertEqual(self.w.shape_type_of(sid), "polygon")
+        self.assertEqual(self._corners_of_segments(), after)
+
+    def test_a_drag_back_to_the_start_still_undoes(self):
+        sid = self.w.add_circle(0, 0, 1)
+        self.w.begin_operation()
+        self.w.move_shape_points(sid, _refs((0, PT.B3CURVE_P1)), 1, 0)
+        self.w.move_shape_points(sid, _refs((0, PT.B3CURVE_P1)), -1, 0)
+        self.w.end_operation()
+        self.assertEqual(self.w.shape_type_of(sid), "path")
+        # The undo step is the retype, not the creation of the circle.
+        self.w.undo()
+        self.assertTrue(self.w.shape_is_live(sid))
+        self.assertEqual(self.w.shape_type_of(sid), "circle")
+
+    def _corners_of_segments(self):
+        return [(s.x0, s.y0) for s in
+                (self.w.segment(i) for i in range(self.w.nsegment))]
+
+
+class WorldDuplicateShapeTC(unittest.TestCase):
+    """duplicate_shape: a moved copy of a shape as it stands, with undo."""
+
+    def setUp(self):
+        self.w = solvcon.WorldFp64()
+
+    def corners(self, sid):
+        return [(round(c.x, 9), round(c.y, 9))
+                for c in self.w.shape_obb(sid).corners()]
+
+    def test_the_copy_is_moved_and_the_source_stays(self):
+        sid = self.w.add_rectangle(-2, -1, 2, 1)
+        copy = self.w.duplicate_shape(sid, 10, -5)
+        self.assertNotEqual(copy, sid)
+        self.assertEqual(self.w.nshape, 2)
+        self.assertEqual(self.w.nsegment, 8)
+        self.assertEqual(self.w.shape_type_of(copy), "rectangle")
+        self.assertEqual(self.corners(sid),
+                         [(-2, 1), (2, 1), (2, -1), (-2, -1)])
+        self.assertEqual(self.corners(copy),
+                         [(8, -4), (12, -4), (12, -6), (8, -6)])
+        # The copy owns its own segments: moving it leaves the source.
+        self.w.translate_shape(copy, 1, 0)
+        self.assertEqual(self.corners(sid)[0], (-2, 1))
+
+    def test_a_turned_shape_copies_its_turned_box(self):
+        sid = self.w.add_rectangle(-2, -1, 2, 1)
+        self.w.rotate_shape(sid, math.pi / 4, 0.0, 0.0)
+        copy = self.w.duplicate_shape(sid, 3, 0)
+        self.assertEqual(self.corners(copy),
+                         [(round(x + 3, 9), y)
+                          for x, y in self.corners(sid)])
+
+    def test_the_copy_keeps_the_style_and_goes_on_top(self):
+        sid = self.w.add_ellipse(0, 0, 2, 1)
+        other = self.w.add_line(0, 0, 1, 1)
+        self.w.set_shape_style(sid, solvcon.ShapeStyle(
+            stroke_color=0x3D2B1FFF, fill_color=0xFFFFFFFF,
+            stroke_style=solvcon.StrokeStyle.DOT))
+        copy = self.w.duplicate_shape(sid, 1, 1)
+        self.assertEqual(self.w.shape_style(copy), self.w.shape_style(sid))
+        self.assertEqual(self.w.draw_order(), [sid, other, copy])
+        center = self.w.shape_obb(copy).center
+        self.assertAlmostEqual(center.x, 1)
+        self.assertAlmostEqual(center.y, 1)
+
+    def test_a_polygon_copies_its_rings(self):
+        outer = [[0, 0], [4, 0], [4, 4], [0, 4]]
+        hole = [[1, 2], [2, 2], [2, 1], [1, 1]]
+        sid = self.w.add_polygon_rings([outer, hole])
+        copy = self.w.duplicate_shape(sid, 10, 0)
+        rings = self.w.shape_rings(copy)
+        self.assertEqual([r["role"] for r in rings], ["outer", "hole"])
+        self.assertEqual([list(v) for v in rings[1]["vertices"]],
+                         [[x + 10, y] for x, y in hole])
+
+    def test_undo_removes_the_copy_and_redo_restores_it(self):
+        sid = self.w.add_circle(0, 0, 1)
+        copy = self.w.duplicate_shape(sid, 2, 0)
+        self.w.undo()
+        self.assertFalse(self.w.shape_is_live(copy))
+        self.assertTrue(self.w.shape_is_live(sid))
+        self.w.redo()
+        self.assertEqual(self.w.shape_type_of(copy), "circle")
+        self.assertEqual(self.corners(copy)[0], (1, 1))
+
+    def test_a_dead_shape_cannot_be_copied(self):
+        sid = self.w.add_line(0, 0, 1, 1)
+        self.w.remove_shape(sid)
+        with self.assertRaises(ValueError):
+            self.w.duplicate_shape(sid)
+
+
+class ShapeStyleTC(unittest.TestCase):
+    """ShapeStyle: a stroke and a fill, checked as they are set."""
+
+    def test_the_default_draws_with_the_theme(self):
+        style = solvcon.ShapeStyle()
+        self.assertEqual(style.stroke_color, 0)
+        self.assertEqual(style.stroke_width, 0.0)
+        self.assertEqual(style.fill_color, 0)
+        self.assertEqual(style.stroke_style, solvcon.StrokeStyle.SOLID)
+        self.assertFalse(style.has_fill)
+
+    def test_keywords_and_properties(self):
+        style = solvcon.ShapeStyle(stroke_width=2.0,
+                                   stroke_style=solvcon.StrokeStyle.DASH)
+        style.fill_color = 0x11223380
+        self.assertEqual(style.stroke_width, 2.0)
+        self.assertEqual(style.stroke_style, solvcon.StrokeStyle.DASH)
+        self.assertTrue(style.has_fill)
+        style.fill_color = 0x11223300
+        self.assertFalse(style.has_fill)
+
+    def test_equality_compares_every_field(self):
+        style = solvcon.ShapeStyle(stroke_color=0xFF0000FF)
+        self.assertEqual(style, solvcon.ShapeStyle(stroke_color=0xFF0000FF))
+        self.assertNotEqual(style, solvcon.ShapeStyle())
+
+    def test_a_bad_width_raises_and_keeps_the_old_one(self):
+        style = solvcon.ShapeStyle(stroke_width=3.0)
+        for width in (-1.0, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                style.stroke_width = width
+            with self.assertRaises(ValueError):
+                solvcon.ShapeStyle(stroke_width=width)
+        self.assertEqual(style.stroke_width, 3.0)
+
+    def test_a_bad_stroke_style_raises(self):
+        with self.assertRaises(TypeError):
+            solvcon.ShapeStyle(stroke_style="dash")
+
+    def test_repr_shows_colors_in_hex(self):
+        style = solvcon.ShapeStyle(stroke_color=0x3D2B1FFF, stroke_width=4.5,
+                                   fill_color=0xFFFFFFFF,
+                                   stroke_style=solvcon.StrokeStyle.DOT)
+        self.assertEqual(
+            repr(style),
+            "ShapeStyle(stroke_color=0x3d2b1fff, stroke_width=4.5, "
+            "fill_color=0xffffffff, stroke_style=StrokeStyle.DOT)")
+
+
+class WorldShapeStyleTC(unittest.TestCase):
+    """set_shape_style: how the canvas draws a shape, with undo."""
+
+    PLAIN = solvcon.ShapeStyle()
+    INKED = solvcon.ShapeStyle(stroke_color=0x3D2B1FFF, stroke_width=4.5,
+                               fill_color=0xFFFFFFFF,
+                               stroke_style=solvcon.StrokeStyle.DOT)
+
+    def setUp(self):
+        self.w = solvcon.WorldFp64()
+        self.sid = self.w.add_ellipse(0, 0, 2, 1)
+
+    def test_a_new_shape_has_the_plain_style(self):
+        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
+
+    def test_set_and_read_back(self):
+        self.w.set_shape_style(self.sid, self.INKED)
+        self.assertEqual(self.w.shape_style(self.sid), self.INKED)
+
+    def test_the_style_read_back_is_a_copy(self):
+        style = self.w.shape_style(self.sid)
+        style.stroke_width = 2.0
+        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
+        self.w.set_shape_style(self.sid, style)
+        self.assertEqual(self.w.shape_style(self.sid).stroke_width, 2.0)
+
+    def test_undo_and_redo(self):
+        self.w.set_shape_style(self.sid, self.INKED)
+        self.w.undo()
+        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
+        self.assertTrue(self.w.shape_is_live(self.sid))
+        self.w.redo()
+        self.assertEqual(self.w.shape_style(self.sid), self.INKED)
+
+    def test_edits_in_one_operation_undo_together(self):
+        self.w.begin_operation()
+        for width in (1.0, 2.0, 3.0):
+            self.w.set_shape_style(self.sid,
+                                   solvcon.ShapeStyle(stroke_width=width))
+        self.w.end_operation()
+        self.w.undo()
+        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
+
+    def test_an_unchanged_style_records_nothing(self):
+        self.w.set_shape_style(self.sid, self.PLAIN)
+        # The only undo step left is the creation of the ellipse.
+        self.w.undo()
+        self.assertFalse(self.w.shape_is_live(self.sid))
+
+    def test_a_style_moves_the_state_stamp(self):
+        before = self.w.state_stamp
+        self.w.set_shape_style(self.sid,
+                               solvcon.ShapeStyle(fill_color=0xFF0000FF))
+        self.assertNotEqual(self.w.state_stamp, before)
+
+    def test_new_shapes_take_the_default_style(self):
+        self.w.set_default_shape_style(self.INKED)
+        self.assertEqual(self.w.default_shape_style(), self.INKED)
+        sid = self.w.add_line(0, 0, 1, 1)
+        self.assertEqual(self.w.shape_style(sid), self.INKED)
+        # The shape made before keeps its own style.
+        self.assertEqual(self.w.shape_style(self.sid), self.PLAIN)
+
+
+class WorldScaleShapeTC(unittest.TestCase):
+    """Scale a shape along the sides of its box, about a fixed pivot."""
+
+    def corners(self, sid):
+        return [(round(c.x, 9), round(c.y, 9))
+                for c in self.w.shape_obb(sid).corners()]
+
+    def setUp(self):
+        self.w = solvcon.WorldFp64()
+        # Box corners (-2, 1), (2, 1), (2, -1), (-2, -1).
+        self.sid = self.w.add_rectangle(-2, -1, 2, 1)
+
+    def test_the_pivot_stays_and_the_sides_stretch(self):
+        self.w.scale_shape(self.sid, 2.0, 3.0, -2.0, -1.0)
+        self.assertEqual(self.corners(self.sid),
+                         [(-2, 5), (6, 5), (6, -1), (-2, -1)])
+        # The rectangle's own segments moved with its box.
+        for i in range(4):
+            seg = self.w.segment(i)
+            for x, y in ((seg.x0, seg.y0), (seg.x1, seg.y1)):
+                self.assertIn((round(x, 9), round(y, 9)),
+                              self.corners(self.sid))
+
+    def test_a_turned_shape_stretches_along_its_own_sides(self):
+        self.w.rotate_shape(self.sid, math.pi / 2, 0.0, 0.0)
+        obb = self.w.shape_obb(self.sid)
+        width, height = obb.width, obb.height
+        self.w.scale_shape(self.sid, 2.0, 1.0, obb.center.x, obb.center.y)
+        obb = self.w.shape_obb(self.sid)
+        self.assertAlmostEqual(obb.width, 2 * width)
+        self.assertAlmostEqual(obb.height, height)
+        # The box's own x axis now runs along world y, so the world extent
+        # grows in y, not x.
+        xs, ys = zip(*self.corners(self.sid))
+        self.assertAlmostEqual(max(ys) - min(ys), 2 * width)
+        self.assertAlmostEqual(max(xs) - min(xs), height)
+
+    def test_a_drag_of_steps_is_one_undo_step(self):
+        before = self.corners(self.sid)
+        self.w.begin_operation()
+        for _ in range(3):
+            self.w.scale_shape(self.sid, 1.5, 0.5, 2.0, 1.0)
+        self.w.end_operation()
+        self.w.undo()
+        self.assertEqual(self.corners(self.sid), before)
+        # The next step back is the rectangle's creation.
+        self.w.undo()
+        self.assertFalse(self.w.shape_is_live(self.sid))
+        self.w.redo()
+        self.w.redo()
+        obb = self.w.shape_obb(self.sid)
+        self.assertAlmostEqual(obb.width, 4 * 1.5 ** 3)
+        self.assertAlmostEqual(obb.height, 2 * 0.5 ** 3)
+
+    def test_an_uneven_scale_turns_a_circle_into_an_ellipse(self):
+        sid = self.w.add_circle(0, 0, 1)
+        self.w.scale_shape(sid, 1.0, 1.0, 0.0, 0.0)
+        self.w.scale_shape(sid, 2.0, 2.0, 0.0, 0.0)
+        self.assertEqual(self.w.shape_type_of(sid), "circle")
+        self.w.begin_operation()
+        self.w.scale_shape(sid, 1.0001, 1.0001, 0.0, 0.0)
+        self.w.scale_shape(sid, 2.0, 1.0, 0.0, 0.0)
+        self.w.end_operation()
+        self.assertEqual(self.w.shape_type_of(sid), "ellipse")
+        self.w.undo()
+        self.assertEqual(self.w.shape_type_of(sid), "circle")
+        self.w.redo()
+        self.assertEqual(self.w.shape_type_of(sid), "ellipse")
+
+    def test_a_factor_must_be_positive(self):
+        before = self.corners(self.sid)
+        for sx, sy in ((0.0, 1.0), (1.0, -2.0), (math.nan, 1.0)):
+            with self.assertRaises(ValueError):
+                self.w.scale_shape(self.sid, sx, sy, 0.0, 0.0)
+        self.assertEqual(self.corners(self.sid), before)
+        # Nothing was recorded: the one undo step is the creation.
+        self.w.undo()
+        self.assertFalse(self.w.shape_is_live(self.sid))
+
+
+class WorldDrawOrderTC(unittest.TestCase):
+    """The stack the canvas paints from: which shape covers which."""
+
+    def setUp(self):
+        self.w = solvcon.WorldFp64()
+        self.a = self.w.add_circle(0, 0, 1)
+        self.b = self.w.add_circle(1, 0, 1)
+        self.c = self.w.add_circle(2, 0, 1)
+
+    def order(self):
+        return self.w.draw_order()
+
+    def test_a_new_shape_goes_on_top(self):
+        self.assertEqual(self.order(), [self.a, self.b, self.c])
+
+    def test_front_and_back(self):
+        self.w.bring_to_front(self.a)
+        self.assertEqual(self.order(), [self.b, self.c, self.a])
+        self.w.send_to_back(self.c)
+        self.assertEqual(self.order(), [self.c, self.b, self.a])
+
+    def test_forward_and_backward_step_one_shape(self):
+        self.w.bring_forward(self.a)
+        self.assertEqual(self.order(), [self.b, self.a, self.c])
+        self.w.send_backward(self.c)
+        self.assertEqual(self.order(), [self.b, self.c, self.a])
+
+    def test_a_step_skips_a_removed_shape(self):
+        # A removed shape keeps its place for undo but covers nothing, so a
+        # step past it would look like no move at all.
+        self.w.remove_shape(self.b)
+        self.w.bring_forward(self.a)
+        self.assertEqual(self.order(), [self.c, self.a])
+        self.w.undo()
+        self.w.undo()
+        self.assertEqual(self.order(), [self.a, self.b, self.c])
+
+    def test_each_move_undoes_and_redoes(self):
+        self.w.bring_to_front(self.a)
+        self.w.send_backward(self.c)
+        self.w.undo()
+        self.assertEqual(self.order(), [self.b, self.c, self.a])
+        self.w.undo()
+        self.assertEqual(self.order(), [self.a, self.b, self.c])
+        self.w.redo()
+        self.w.redo()
+        self.assertEqual(self.order(), [self.c, self.b, self.a])
+
+    def test_a_move_at_the_end_of_the_stack_records_nothing(self):
+        self.w.bring_to_front(self.c)
+        self.w.bring_forward(self.c)
+        self.w.send_to_back(self.a)
+        self.w.send_backward(self.a)
+        # The only undo step left is the creation of the last circle.
+        self.w.undo()
+        self.assertEqual(self.order(), [self.a, self.b])
+
+    def test_moves_in_one_operation_undo_together(self):
+        self.w.begin_operation()
+        self.w.bring_forward(self.a)
+        self.w.bring_forward(self.a)
+        self.w.end_operation()
+        self.assertEqual(self.order(), [self.b, self.c, self.a])
+        self.w.undo()
+        self.assertEqual(self.order(), [self.a, self.b, self.c])
+
+    def test_a_dead_shape_raises(self):
+        self.w.remove_shape(self.a)
+        with self.assertRaises(ValueError):
+            self.w.bring_to_front(self.a)
+
+
 class WorldDescribeStateTC(unittest.TestCase):
     """describe_state(level="basic"): JSON serialization of visible state."""
 

@@ -11,12 +11,38 @@ from PySide6 import QtCore, QtWidgets
 
 from .._style import PaletteStyled, Shades
 from . import _icons
-from ._sections import Placeholder
+from ._appearance import AppearanceEditor
+from ._sections import Placeholder, Section
 from ._style import Parts, Rules
 
 __all__ = [
+    'ARRANGE',
     'DesignPage',
+    'arrange',
 ]
+
+#: The stacking moves, as ``(world method, label, shortcut)``, top move first.
+ARRANGE = (
+    ("bring_to_front", "Bring to Front", "Ctrl+Shift+]"),
+    ("bring_forward", "Bring Forward", "Ctrl+]"),
+    ("send_backward", "Send Backward", "Ctrl+["),
+    ("send_to_back", "Send to Back", "Ctrl+Shift+["),
+)
+
+
+def arrange(widget, how):
+    """Move the selected shape of canvas ``widget`` in the stack.
+
+    :param how: The ``WorldFp64`` stacking method to call, one of the names in
+        :data:`ARRANGE`.
+    :return: Whether a live shape was selected to move.
+    """
+    world = None if widget is None else widget.world
+    if world is None or not world.shape_is_live(widget.selectedShape):
+        return False
+    getattr(world, how)(widget.selectedShape)
+    widget.requestRepaint()
+    return True
 
 
 def _format(value):
@@ -142,9 +168,9 @@ class DesignPage(PaletteStyled):
     selection itself, id and type and box, which is both what the page shows
     and cheap enough to read every tick.
 
-    X and Y are the selection's center and are editable; W and H come from the
-    same oriented box and stay read-only until the world grows a scale
-    operation.
+    X and Y are the selection's center, and W and H the sides of the same
+    oriented box. All four are editable: X and Y move the shape, and W and H
+    scale it along its own sides about its center.
     """
 
     # Poll period in milliseconds. The fields are read while a drag moves the
@@ -154,15 +180,16 @@ class DesignPage(PaletteStyled):
 
     #: The greyed-out sections, as ``(title, what the section waits for)``.
     PLACEHOLDERS = (
-        ("Stroke", "per-shape stroke style"),
-        ("Fill", "per-shape fill color"),
         ("Grid & snap", "grid and snap options"),
     )
+
+    #: What the Stroke and Fill sections edit while nothing is selected.
+    DEFAULT_TARGET = "New shapes"
 
     #: The header text while nothing is selected.
     EMPTY_TEXT = "Nothing selected"
 
-    _POSITION = (("X", True), ("Y", True), ("W", False), ("H", False))
+    _POSITION = (("X", True), ("Y", True), ("W", True), ("H", True))
 
     _ICON_PX = 13
     _MARGINS = (12, 11, 12, 11)
@@ -224,6 +251,12 @@ class DesignPage(PaletteStyled):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self._build_selection())
+        self.appearance = AppearanceEditor(self)
+        self.appearance.changed.connect(self._on_style_changed)
+        for section in (self.appearance.stroke, self.appearance.fill,
+                        self._build_arrange()):
+            layout.addWidget(Parts.rule(QtWidgets.QFrame.HLine))
+            layout.addWidget(section)
         for title, waits_for in self.PLACEHOLDERS:
             layout.addWidget(Parts.rule(QtWidgets.QFrame.HLine))
             layout.addWidget(self._add_placeholder(title, waits_for))
@@ -232,6 +265,25 @@ class DesignPage(PaletteStyled):
         layout.addWidget(
             self._add_placeholder("Layers", "shape names", folded=False))
         layout.addStretch(1)
+
+    def _build_arrange(self):
+        """Build the Arrange section: the four stacking moves."""
+        self.arrange = Section("Arrange", parent=self)
+        self.arrange_buttons = {}
+        grid = QtWidgets.QGridLayout()
+        grid.setSpacing(self._GRID_GAP)
+        for index, (how, label, _key) in enumerate(ARRANGE):
+            button = QtWidgets.QPushButton(label, self.arrange)
+            button.setObjectName("action")
+            button.clicked.connect(lambda _=False, h=how: self._on_arrange(h))
+            grid.addWidget(button, index // 2, index % 2)
+            self.arrange_buttons[how] = button
+        self.arrange.body.addLayout(grid)
+        return self.arrange
+
+    def _on_arrange(self, how):
+        arrange(self._canvas(), how)
+        self.refresh()
 
     def _add_placeholder(self, title, waits_for, folded=True):
         self.placeholders[title] = Placeholder(title, waits_for, folded, self)
@@ -270,8 +322,6 @@ class DesignPage(PaletteStyled):
             if editable:
                 field.committed.connect(
                     lambda value, at=letter: self._on_committed(at, value))
-            else:
-                field.setToolTip(f"{letter}  (needs the scale operation)")
             layout.addWidget(field, index // 2, index % 2)
             self.fields[letter] = field
         return layout
@@ -287,12 +337,17 @@ class DesignPage(PaletteStyled):
         shows. A world-wide fingerprint would cost a full serialization every
         tick and still miss a plain selection click, which moves no geometry.
         """
-        _widget, world, shape = self._selection()
+        widget, world, shape = self._selection()
         if world is None:
-            return None
+            # The default style of the canvas's world still shows.
+            world = None if widget is None else widget.world
+            if world is None:
+                return None
+            return (-1, world.default_shape_style())
         return (shape, world.shape_type_of(shape),
                 tuple((corner.x, corner.y)
-                      for corner in world.shape_obb(shape).corners()))
+                      for corner in world.shape_obb(shape).corners()),
+                world.shape_style(shape))
 
     def _selection(self):
         """The active canvas, its world, and its live selection.
@@ -309,7 +364,9 @@ class DesignPage(PaletteStyled):
         return widget, world, widget.selectedShape
 
     def _render(self):
+        self._render_appearance()
         _widget, world, shape = self._selection()
+        self.arrange.setEnabled(world is not None)
         if world is None:
             self._icon_name = None
             self._name.setText(self.EMPTY_TEXT)
@@ -340,12 +397,47 @@ class DesignPage(PaletteStyled):
             self._ICON_PX, self.devicePixelRatioF()))
         self._icon.setVisible(True)
 
+    def _render_appearance(self):
+        """Show the selection's style, or the one new shapes start with."""
+        widget, world, shape = self._selection()
+        if world is not None:
+            self.appearance.show_style(world.shape_style(shape),
+                                       f"Selected: shape {shape}")
+            return
+        world = None if widget is None else widget.world
+        if world is None:
+            self.appearance.show_style(None)
+        else:
+            self.appearance.show_style(world.default_shape_style(),
+                                       self.DEFAULT_TARGET)
+
+    def _on_style_changed(self, style):
+        """Write ``style`` to the selection, or to what new shapes get."""
+        widget, world, shape = self._selection()
+        if world is None:
+            world = None if widget is None else widget.world
+            if world is None:
+                return
+            world.set_default_shape_style(style)
+        else:
+            world.begin_operation()
+            try:
+                world.set_shape_style(shape, style)
+            finally:
+                world.end_operation()
+            widget.requestRepaint()
+        self.refresh()
+
     def _on_committed(self, axis, value):
-        """Move the selection so its center reads ``value`` on ``axis``."""
+        """Move the selection so its center reads ``value`` on ``axis``, or
+        scale it so its side reads ``value`` for W and H."""
         widget, world, shape = self._selection()
         if world is None:
             return
         obb = world.shape_obb(shape)
+        if axis in ("W", "H"):
+            self._resize(widget, world, shape, obb, axis, value)
+            return
         if "X" == axis:
             delta = (value - obb.center.x, 0.0)
         else:
@@ -366,10 +458,32 @@ class DesignPage(PaletteStyled):
         widget.requestRepaint()
         self.refresh()
 
+    def _resize(self, widget, world, shape, obb, axis, value):
+        """Scale the selection about its center so side ``axis`` is
+        ``value``."""
+        side = obb.width if "W" == axis else obb.height
+        # A line has no height to scale, and a side must stay a length.
+        factor = value / side if side > 0.0 and value > 0.0 else math.nan
+        if not (math.isfinite(factor) and factor > 0.0
+                and math.isfinite(value)):
+            self.fields[axis].revert()
+            return
+        sx, sy = (factor, 1.0) if "W" == axis else (1.0, factor)
+
+        world.begin_operation()
+        try:
+            world.scale_shape(shape, sx, sy, obb.center.x, obb.center.y)
+        finally:
+            world.end_operation()
+
+        widget.requestRepaint()
+        self.refresh()
+
     def _apply_style(self):
         """Color the header, the badge, and the fields from the palette."""
         self.setStyleSheet(
-            Rules.sheet(self, "name", "axis", "badge", "box", "editor"))
+            Rules.sheet(self, "name", "axis", "badge", "box", "editor",
+                        "action", "chip", "swatch"))
         self._show_icon()
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4 tw=79:
