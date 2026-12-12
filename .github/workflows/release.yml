@@ -1,0 +1,128 @@
+name: Pilot DMG
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PILOT_MIN_MACOS: '26.0'
+  PILOT_BUILD_NUMBER: ${{ github.run_number }}
+  PILOT_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+
+jobs:
+  build:
+    if: github.event.deleted != true
+    runs-on: macos-26
+    timeout-minutes: 90
+    outputs:
+      commit: ${{ steps.checkout.outputs.commit }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      artifact_url: ${{ steps.upload.outputs.artifact-url }}
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v6
+        id: checkout
+        with:
+          persist-credentials: false
+      - name: Prepare SDK
+        run: make bundle-prepare
+      - name: Build DMG
+        id: package
+        run: |
+          printf 'Source: `%s` at `%s`\n' "$GITHUB_REF" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          make bundle
+          digest=$(shasum -a 256 build/pilot.dmg)
+          printf 'digest=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: pilot-macos-arm64-${{ github.run_attempt }}
+          path: build/pilot.dmg
+          if-no-files-found: error
+          compression-level: 0
+
+  verify:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.checksum.outputs.digest }}
+      tested_macos: ${{ steps.checksum.outputs.tested_macos }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+          sparse-checkout: |
+            Makefile
+            contrib/bundle/bundle-with-aqt.sh
+            contrib/bundle/test-dmg-gui.sh
+            tests/conftest.py
+            tests/gui/
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: build
+      - name: Verify checksum
+        id: checksum
+        working-directory: build
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.digest }}
+        run: |
+          checksum=$(shasum -a 256 pilot.dmg)
+          test "${checksum%% *}" = "$EXPECTED_SHA256"
+          os_version=$(sw_vers -productVersion)
+          printf 'digest=%s\ntested_macos=%s\n' "${checksum%% *}" "$os_version" >> "$GITHUB_OUTPUT"
+          printf 'SHA-256: `%s`\n\nTest runner: macOS %s (arm64)\n' \
+            "${checksum%% *}" "$os_version" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify DMG and launch Pilot
+        run: make bundle-test
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Run GUI tests inside the app
+        run: make bundle-guitest
+      - name: Link verified files
+        env:
+          ARTIFACT_URL: ${{ needs.build.outputs.artifact_url }}
+        run: printf '\n[Verified DMG](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+
+  draft:
+    needs: [build, verify]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: pilot-draft-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: contrib/ci/draft-pilot-release.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: dist
+      - name: Create draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
+          VERIFIED_SHA256: ${{ needs.verify.outputs.digest }}
+          TESTED_MACOS: ${{ needs.verify.outputs.tested_macos }}
+        run: bash contrib/ci/draft-pilot-release.sh
+
+# vim: set ff=unix fenc=utf8 et sw=2 ts=2:

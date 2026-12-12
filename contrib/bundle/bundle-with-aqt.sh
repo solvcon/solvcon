@@ -161,6 +161,7 @@ check_deps() {
     python_module_check PySide6.QtGui || failed=1
     python_module_check PySide6.QtWidgets || failed=1
     python_module_check PySide6.QtSvg || failed=1
+    python_module_check PySide6.QtTest || failed=1
     python_module_check shiboken6 || failed=1
     python_module_check matplotlib || failed=1
 
@@ -257,7 +258,7 @@ runtime_import_check() {
         env -i HOME="$VERIFY_TMP/home" USER="${USER:-nobody}" \
             PATH=/usr/bin:/bin TERM="${TERM:-xterm}" PYTHONNOUSERSITE=1 \
             "$bin" --mode=python -c \
-            "from PySide6 import QtCore, QtGui, QtWidgets, QtSvg; import matplotlib.pyplot; import solvcon.pilot.base._base_app; import solvcon.pilot.painter._icons; import solvcon.pilot.visual._movie as movie; assert not movie.HAS_VIDEO"
+            "from PySide6 import QtCore, QtGui, QtWidgets, QtSvg; from PySide6.QtTest import QTest; import matplotlib.pyplot; import solvcon.pilot.base._base_app; import solvcon.pilot.painter._icons; import solvcon.pilot.visual._movie as movie; assert not movie.HAS_VIDEO"
     )
 }
 
@@ -418,6 +419,12 @@ elif [[ $# -gt 0 ]]; then
 fi
 
 if [[ "$COMMAND" == "bundle" || "$COMMAND" == "all" ]]; then
+    if [[ -n ${PILOT_RELEASE_TAG:-} && ! $PILOT_RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+        fail "Expected a version tag such as v1.2.3 or v1.2.3-rc.1"
+    fi
+    if [[ -n ${PILOT_MIN_MACOS:-} ]]; then
+        export MACOSX_DEPLOYMENT_TARGET="$PILOT_MIN_MACOS"
+    fi
     check_deps
 fi
 
@@ -505,6 +512,9 @@ T_STEP=$SECONDS
 note "macdeployqt (bundles Qt frameworks, plugins, transitive dylibs)"
 # Later steps modify the deployed files, so sign the finished bundle once.
 macdeployqt "$APP" -verbose=1 -no-codesign -libpath="$PREFIX/lib"
+# Only PySide6 links QtTest, so macdeployqt misses it when scanning Pilot.
+ditto "$PREFIX/lib/QtTest.framework" "$FW_DIR/QtTest.framework"
+chmod -R u+w "$FW_DIR/QtTest.framework"
 for plugin_dir in "$APP"/Contents/PlugIns/*/; do
     [[ -d "$plugin_dir" ]] || continue
     plugin_name=$(basename "$plugin_dir")
@@ -583,6 +593,14 @@ PYSIDE_QT="$BUNDLED_SITE/PySide6/Qt"
 rm -rf "$PYSIDE_QT"
 mkdir -p "$PYSIDE_QT"
 ln -s ../../../../../Frameworks "$PYSIDE_QT/lib"
+# QtTest and its binding were not processed by macdeployqt. Resolve both
+# against the same Qt frameworks as the Pilot executable.
+install_name_tool -change @rpath/QtTest.framework/Versions/A/QtTest \
+    @executable_path/../Frameworks/QtTest.framework/Versions/A/QtTest \
+    "$BUNDLED_SITE/PySide6/QtTest.abi3.so"
+install_name_tool -change @rpath/QtCore.framework/Versions/A/QtCore \
+    @executable_path/../Frameworks/QtCore.framework/Versions/A/QtCore \
+    "$FW_DIR/QtTest.framework/Versions/A/QtTest"
 echo "    [Step 4 (Replace the PySide6 Qt runtime): $((SECONDS - T_STEP))s]"
 
 # ---------------------------------------------------------------------------
@@ -908,12 +926,22 @@ thin_bundle_arm64() {
 # Set PYTHONNOUSERSITE=1 in LSEnvironment so a Finder/open launch of pilot
 # never adds ~/Library/Python/<X.Y>/lib/python/site-packages to sys.path,
 # which on dev machines may carry a second PySide6 and Qt runtime.
-inject_pythonnousersite() {
+update_info_plist() {
     local plist="$APP/Contents/Info.plist"
     [[ -f "$plist" ]] || { echo "    SKIP: no Info.plist at $plist" >&2; return 0; }
     # macdeployqt's Step 2 codesign locks Info.plist read-only; Step 7
     # re-locks it.
     chmod u+w "$plist"
+    plutil -replace CFBundleDisplayName -string Pilot "$plist"
+    plutil -replace NSHighResolutionCapable -bool YES "$plist"
+    plutil -replace CFBundleVersion -string "${PILOT_BUILD_NUMBER:-1}" "$plist"
+    if [[ -n ${PILOT_RELEASE_TAG:-} ]]; then
+        local version=${PILOT_RELEASE_TAG#v}
+        plutil -replace CFBundleShortVersionString -string "${version%%-*}" "$plist"
+    fi
+    if [[ -n ${PILOT_MIN_MACOS:-} ]]; then
+        plutil -replace LSMinimumSystemVersion -string "$PILOT_MIN_MACOS" "$plist"
+    fi
     if /usr/libexec/PlistBuddy -c "Print :LSEnvironment:PYTHONNOUSERSITE" \
             "$plist" >/dev/null 2>&1; then
         /usr/libexec/PlistBuddy -c \
@@ -945,8 +973,8 @@ note "Pruning Mach-O files with unresolvable prefix deps"
 prune_unfixable_machos
 note "Thinning universal Mach-O files to arm64"
 thin_bundle_arm64
-note "Setting PYTHONNOUSERSITE=1 in Info.plist"
-inject_pythonnousersite
+note "Updating Info.plist"
+update_info_plist
 echo "    [Step 6 (Vendor prefix deps): $((SECONDS - T_STEP))s]"
 
 # ---------------------------------------------------------------------------

@@ -260,6 +260,10 @@ bundle-test:
 	$(SOLVCON_ROOT)/contrib/bundle/bundle-with-aqt.sh verify \
 		"$(RELEASE_ARTIFACT)"
 
+.PHONY: bundle-guitest
+bundle-guitest:
+	bash "$(SOLVCON_ROOT)/contrib/bundle/test-dmg-gui.sh" "$(RELEASE_ARTIFACT)"
+
 .PHONY: standalone_buffer_setup
 standalone_buffer_setup:
 	$(MAKE) -C contrib/standalone_buffer copy
