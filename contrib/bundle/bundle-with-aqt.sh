@@ -161,6 +161,7 @@ check_deps() {
     python_module_check PySide6.QtGui || failed=1
     python_module_check PySide6.QtWidgets || failed=1
     python_module_check PySide6.QtSvg || failed=1
+    python_module_check PySide6.QtTest || failed=1
     python_module_check shiboken6 || failed=1
     python_module_check matplotlib || failed=1
 
@@ -257,7 +258,7 @@ runtime_import_check() {
         env -i HOME="$VERIFY_TMP/home" USER="${USER:-nobody}" \
             PATH=/usr/bin:/bin TERM="${TERM:-xterm}" PYTHONNOUSERSITE=1 \
             "$bin" --mode=python -c \
-            "from PySide6 import QtCore, QtGui, QtWidgets, QtSvg; import matplotlib.pyplot; import solvcon.pilot.base._base_app; import solvcon.pilot.painter._icons; import solvcon.pilot.visual._movie as movie; assert not movie.HAS_VIDEO"
+            "from PySide6 import QtCore, QtGui, QtWidgets, QtSvg; from PySide6.QtTest import QTest; import matplotlib.pyplot; import solvcon.pilot.base._base_app; import solvcon.pilot.painter._icons; import solvcon.pilot.visual._movie as movie; assert not movie.HAS_VIDEO"
     )
 }
 
@@ -511,6 +512,9 @@ T_STEP=$SECONDS
 note "macdeployqt (bundles Qt frameworks, plugins, transitive dylibs)"
 # Later steps modify the deployed files, so sign the finished bundle once.
 macdeployqt "$APP" -verbose=1 -no-codesign -libpath="$PREFIX/lib"
+# Only PySide6 links QtTest, so macdeployqt misses it when scanning Pilot.
+ditto "$PREFIX/lib/QtTest.framework" "$FW_DIR/QtTest.framework"
+chmod -R u+w "$FW_DIR/QtTest.framework"
 for plugin_dir in "$APP"/Contents/PlugIns/*/; do
     [[ -d "$plugin_dir" ]] || continue
     plugin_name=$(basename "$plugin_dir")
@@ -589,6 +593,14 @@ PYSIDE_QT="$BUNDLED_SITE/PySide6/Qt"
 rm -rf "$PYSIDE_QT"
 mkdir -p "$PYSIDE_QT"
 ln -s ../../../../../Frameworks "$PYSIDE_QT/lib"
+# QtTest and its binding were not processed by macdeployqt. Resolve both
+# against the same Qt frameworks as the Pilot executable.
+install_name_tool -change @rpath/QtTest.framework/Versions/A/QtTest \
+    @executable_path/../Frameworks/QtTest.framework/Versions/A/QtTest \
+    "$BUNDLED_SITE/PySide6/QtTest.abi3.so"
+install_name_tool -change @rpath/QtCore.framework/Versions/A/QtCore \
+    @executable_path/../Frameworks/QtCore.framework/Versions/A/QtCore \
+    "$FW_DIR/QtTest.framework/Versions/A/QtTest"
 echo "    [Step 4 (Replace the PySide6 Qt runtime): $((SECONDS - T_STEP))s]"
 
 # ---------------------------------------------------------------------------
