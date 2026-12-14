@@ -13,6 +13,7 @@ from solvcon.track import mcap
 
 try:
     from solvcon import pilot
+    from solvcon.pilot.track import _mcap_record
     from solvcon.pilot.track import _mcap_viewer
     from solvcon.pilot.track import _mcap_viewer_main_window as _main_window
     from PySide6.QtCore import Qt
@@ -105,7 +106,7 @@ class McapDockTC(_RecordingTC):
 
     def test_dock_lists_the_file_its_topics_and_the_one_selected(self):
         dock = _mcap_viewer.McapDock()
-        dock.set_reader(self.reader)
+        dock.set_summary(_mcap_record.read_summary(self.reader))
         self.assertEqual(dock._file.text(), "drive.mcap")
         self.assertEqual(dock._file.toolTip(), self.path)
         self.assertEqual(dock._size.text(),
@@ -129,7 +130,7 @@ class McapDockTC(_RecordingTC):
         topics.itemActivated.emit(topics.item(2))
         self.assertEqual(selected, [DIAG_TOPIC, STATUS_TOPIC])
 
-        dock.set_reader(None)
+        dock.set_summary(None)
         self.assertEqual([label.text() for label in dock._values], ["-"] * 4)
         self.assertEqual(dock._caption.text(), "TOPICS")
         self.assertEqual(topics.count(), 0)
@@ -148,10 +149,11 @@ class McapDockTC(_RecordingTC):
 
         with mcap.Reader(path) as reader:
             size = _mcap_viewer.format_size(os.path.getsize(path))
-            self.assertEqual(_mcap_viewer.summarize(reader),
+            record = _mcap_record.read_summary(reader)
+            self.assertEqual(_mcap_viewer.summarize(record),
                              (size, "unknown", "unknown"))
             dock = _mcap_viewer.McapDock()
-            dock.set_reader(reader)
+            dock.set_summary(record)
             self.assertEqual(dock._topics.item(0).data(
                 _mcap_viewer._COUNT_ROLE), "?")
 
@@ -161,7 +163,7 @@ class McapDockTC(_RecordingTC):
             fp.write(b"not an MCAP file")
 
         dock = _mcap_viewer.McapDock()
-        dock.set_reader(self.reader)
+        dock.set_summary(_mcap_record.read_summary(self.reader))
         with self.assertRaisesRegex(mcap.McapError, "bad magic"):
             mcap.Reader(path)
         dock.set_error(path, "bad magic")
@@ -169,21 +171,24 @@ class McapDockTC(_RecordingTC):
         self.assertEqual(dock._error.text(), "bad magic")
         self.assertFalse(dock._error.isHidden())
         self.assertEqual(dock._topics.count(), 0)
-        dock.set_reader(self.reader)
+        dock.set_summary(_mcap_record.read_summary(self.reader))
         self.assertTrue(dock._error.isHidden())
 
 
 class McapMainWindowTC(_RecordingTC):
 
     def test_go_through(self):
-        window = _main_window.McapMainWindow(self.reader)
+        window = _main_window.McapMainWindow(self.path)
         self.assertEqual(window.title, "MCAP viewer - drive.mcap")
         self.assertIsNone(window.model)
         self.assertIsNone(window.page(1))
         self.assertIs(window._pages.currentWidget(), window._notice)
 
         # The topic table, its headers, and its first page.
-        model = window.table(STATUS_TOPIC)
+        record = _mcap_record.read_topic(self.reader, STATUS_TOPIC)
+        self.assertEqual(record.time_range,
+                         (3 * SECOND_NS, START_NS + 1_190_000_000))
+        model = window.show_topic(record)
         self.assertEqual(window.topic, STATUS_TOPIC)
         self.assertEqual(window._type.text(), "vehicle_msgs/msg/Status")
         self.assertEqual(window._summary.text(),
@@ -225,9 +230,21 @@ class McapMainWindowTC(_RecordingTC):
         self.assertEqual(model.page, 2)
         self.assertEqual(window._page_input.text(), "2")
 
-        # A topic the decoder cannot read says why.
-        self.assertIsNone(window.table(DIAG_TOPIC))
+        # The owner frees the table before it reads another topic.
+        window.drop_table()
         self.assertIsNone(window.model)
+        self.assertIsNone(window._table.model())
+        self.assertIsNone(window.page(1))
+
+        # A topic the decoder cannot read says why.
+        with self.assertRaises(_mcap_record.TopicReadError) as raised:
+            _mcap_record.read_topic(self.reader, DIAG_TOPIC)
+        error = raised.exception
+        self.assertEqual(error.type_name, "diagnostics")
+        window.show_error(DIAG_TOPIC, str(error), error.type_name)
+        self.assertEqual(window.topic, DIAG_TOPIC)
+        self.assertIsNone(window.model)
+        self.assertFalse(window._type.isHidden())
         self.assertEqual(window._type.text(), "diagnostics")
         self.assertIs(window._pages.currentWidget(), window._notice)
         self.assertEqual(

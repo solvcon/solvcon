@@ -5,7 +5,8 @@
 """
 Open an MCAP recording in the pilot: the Track menu opens a file, the dock
 on the right shows what the reader gets without decoding a message, and the
-main window decodes the topic picked in the dock.
+main window shows the topic picked in the dock. Only the panel calls the
+reader; the dock and the main window show the records it builds.
 """
 
 import os
@@ -23,6 +24,7 @@ from .. import base
 from ._style import (Rules, font, row_colors, ROW_PAD, ROW_GAP,
                      BODY_TEXT_PIXEL_SIZE, CAPTION_TEXT_PIXEL_SIZE,
                      TOPIC_NAME_PIXEL_SIZE, TOPIC_TYPE_PIXEL_SIZE)
+from ._mcap_record import TopicReadError, read_summary, read_topic
 from ._mcap_viewer_main_window import McapMainWindow, WINDOW_SIZE
 
 __all__ = [
@@ -58,32 +60,15 @@ def format_duration(ns):
     return "{}s".format(seconds)
 
 
-def summarize(reader):
-    """Return the ``(size, duration, messages)`` rows of ``reader``."""
-    size = format_size(reader.size)
-    time_range = reader.time_range()
+def summarize(record):
+    """Return the ``(size, duration, messages)`` rows of ``record``."""
+    size = format_size(record.size)
+    time_range = record.time_range
     duration = "unknown" if time_range is None else \
         format_duration(time_range[1] - time_range[0])
-    count = reader.message_count()
+    count = record.message_count
     messages = "unknown" if count is None else "{:,}".format(count)
     return size, duration, messages
-
-
-def topic_rows(reader):
-    """Return the ``(topic, count, type)`` rows in file order.
-
-    Channels that share a topic make one row, because the count already
-    covers the topic as a whole. The row takes the type of the first such
-    channel.
-    """
-    counts = reader.message_counts()
-    rows = {}
-    for channel in reader.channels():
-        if channel.topic not in rows:
-            schema = reader.schema_of(channel)
-            rows[channel.topic] = "" if schema is None else schema.name
-    return [(topic, None if counts is None else counts[topic], type_)
-            for topic, type_ in rows.items()]
 
 
 class _TopicDelegate(QStyledItemDelegate):
@@ -206,25 +191,24 @@ class McapDock(PaletteStyled):
         box.addWidget(self._topics, 1)
         layout.addWidget(self._box, 1)
 
-    def set_reader(self, reader):
-        """Fill the dock from ``reader``; ``None`` clears it."""
+    def set_summary(self, record):
+        """Fill the dock from the summary ``record``; ``None`` clears it."""
         self._topics.clear()
         self._error.hide()
-        if reader is None:
+        if record is None:
             for label in self._values:
                 label.setText("-")
             self._file.setToolTip("")
             self._caption.setText("TOPICS")
             return
-        self._file.setText(os.path.basename(reader.path))
-        self._file.setToolTip(reader.path)
-        size, duration, messages = summarize(reader)
+        self._file.setText(os.path.basename(record.path))
+        self._file.setToolTip(record.path)
+        size, duration, messages = summarize(record)
         self._size.setText(size)
         self._duration.setText(duration)
         self._messages.setText(messages)
-        rows = topic_rows(reader)
-        self._caption.setText("TOPICS \u00b7 {}".format(len(rows)))
-        for topic, count, type_ in rows:
+        self._caption.setText("TOPICS \u00b7 {}".format(len(record.topics)))
+        for topic, count, type_ in record.topics:
             item = QListWidgetItem()
             item.setData(_TOPIC_ROLE, topic)
             item.setData(_COUNT_ROLE, "?" if count is None else
@@ -238,7 +222,7 @@ class McapDock(PaletteStyled):
 
     def set_error(self, path, message):
         """Report that ``path`` would not open, and clear the summary."""
-        self.set_reader(None)
+        self.set_summary(None)
         self._file.setText(os.path.basename(path))
         self._file.setToolTip(path)
         self._error.setText(message)
@@ -302,12 +286,12 @@ class McapPanel(base.PilotFeature):
         if self._reader is not None:
             self._reader.close()
         self._reader = reader
-        self._shown_panel().set_reader(reader)
+        self._shown_panel().set_summary(read_summary(reader))
         self._open_window()
         return reader
 
     def _open_window(self):
-        self._viewer = McapMainWindow(self._reader)
+        self._viewer = McapMainWindow(self._reader.path)
         self._viewer.closed.connect(self._on_window_closed)
         self._subwin = self._mgr.addSubWindow(self._viewer)
         self._subwin.setWindowTitle(self._viewer.title)
@@ -328,8 +312,16 @@ class McapPanel(base.PilotFeature):
         viewer = self.viewer
         if viewer.topic == topic and viewer.model is not None:
             viewer.page(1)
+            return
+
+        viewer.drop_table()
+        # TODO: the extraction runs on the GUI thread.
+        try:
+            record = read_topic(self._reader, topic)
+        except TopicReadError as error:
+            viewer.show_error(topic, str(error), error.type_name)
         else:
-            viewer.table(topic)
+            viewer.show_topic(record)
 
     def _on_selected(self, path):
         """Open what the dialog chose, and report a file that will not open.
