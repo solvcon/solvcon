@@ -8,7 +8,7 @@ a main window that tables one of its topics."""
 from .. import _pilot_core as _pcore
 
 __all__, __getattr__, __dir__ = _pcore.lazy_exports(__name__, {
-    '_mcap_viewer': ['McapDock', 'McapMainWindow', 'McapPanel'],
+    '_mcap_viewer': ['McapPanelWidget', 'McapMainWindow', 'McapPanel'],
 })
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:
