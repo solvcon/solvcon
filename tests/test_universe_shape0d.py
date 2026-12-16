@@ -513,6 +513,27 @@ class PointPadTB(testing.TestBase):
         self.assert_allclose(pp.z_at(1), 8.23)
         self.assert_allclose(pp.z_at(2), 3.3 * 5.1)
 
+    def test_pop_back(self):
+        for ndim in (2, 3):
+            pp = self.PointPad(ndim=ndim)
+            coords = [(1, 2, 3), (4, 5, 6)]
+            for c in coords:
+                pp.append(*c[:ndim])
+            pp.pop_back()
+            self.assertEqual(len(pp), 1)
+            # Every column shrinks, so a later append lines up again.
+            self.assertEqual([len(pp.x), len(pp.y)], [1, 1])
+            self.assertEqual(len(pp.z), 1 if ndim == 3 else 0)
+            pp.append(*(7, 8, 9)[:ndim])
+            self.assert_allclose(pp.x, [1, 7])
+            self.assert_allclose(pp.y, [2, 8])
+            pp.pop_back()
+            pp.pop_back()
+            self.assertEqual(len(pp), 0)
+            with self.assertRaisesRegex(
+                    IndexError, "PointPad::pop_back: pad is empty"):
+                pp.pop_back()
+
     def test_getitem_index(self):
         pp = self.PointPad(ndim=2)
         for it in range(4):

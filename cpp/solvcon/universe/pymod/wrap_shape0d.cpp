@@ -356,6 +356,7 @@ WrapPointPad<T> & WrapPointPad<T>::wrap_accessor_point()
             py::arg("x"),
             py::arg("y"),
             py::arg("z"))
+        .def("pop_back", &wrapped_type::pop_back, "Remove the last point. Raise IndexError when the pad is empty.")
         //
         ;
 
