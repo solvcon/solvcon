@@ -26,13 +26,10 @@ namespace solvcon
 {
 
 /**
- * @brief A field of triangles colored by a per-vertex scalar on the GPU.
+ * @brief Draw triangles or convex quads with a scalar at each vertex.
  *
- * Takes a vertex table (nvert, 3), a matching scalar table (nvert,), and a
- * triangle index table (ntri, 3). The scalar is uploaded interleaved with the
- * positions as a vertex attribute; the fragment stage normalizes it by the
- * mapping range and samples the colormap LUT texture, so recoloring by range
- * or by map never touches the vertex data.
+ * The GPU interpolates the scalar across each triangle and maps it to a color.
+ * Changing the range or colormap reuses the vertex data.
  *
  * The mapping range rides the color slot of the shared uniform block as
  * (vmin, 1/(vmax - vmin)); see shaders/scalar.frag.
@@ -75,6 +72,9 @@ protected:
 
     QRhiGraphicsPipeline::Topology topology() const override { return QRhiGraphicsPipeline::Triangles; }
 
+    int depthBias() const override { return m_has_quad_edges ? 1 : 0; }
+    float slopeScaledDepthBias() const override { return m_has_quad_edges ? 0.5f : 0.0f; }
+
     QRhiVertexInputLayout vertexInputLayout() const override;
 
     void createGeometry(QRhi * rhi, QRhiResourceUpdateBatch * batch) override;
@@ -92,6 +92,7 @@ private:
     void packRange();
 
     RColormap m_colormap;
+    bool m_has_quad_edges = false;
 
     // Interleaved [x, y, z, s] per vertex, captured at construction.
     SimpleCollector<float> m_interleaved;

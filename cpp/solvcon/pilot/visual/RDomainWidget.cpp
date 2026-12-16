@@ -11,6 +11,7 @@
 #include <solvcon/pilot/visual/RMeshFrame.hpp>
 #include <solvcon/pilot/visual/RNormals.hpp>
 #include <solvcon/pilot/visual/RScalarField.hpp>
+#include <solvcon/pilot/visual/RScreenLines.hpp>
 #include <solvcon/pilot/visual/RSegments.hpp>
 
 #include <solvcon/math/math.hpp>
@@ -261,6 +262,7 @@ void RDomainWidget::updateMesh(std::shared_ptr<StaticMesh> const & mesh)
     m_mesh_surface = surface.get();
     m_scene.addDrawable(std::move(surface));
     auto frame = std::make_unique<RMeshFrame>(mesh, RMeshFrame::Style::Wireframe);
+    frame->setOpacity(m_mesh_opacity);
     m_mesh_frame = frame.get();
     m_scene.addDrawable(std::move(frame));
     auto points = std::make_unique<RMeshFrame>(mesh, RMeshFrame::Style::Points);
@@ -506,6 +508,10 @@ void RDomainWidget::applyMeshVisibility()
     {
         m_mesh_frame->setVisible(m_mesh_shown && m_show_wireframe);
     }
+    if (nullptr != m_field_edges)
+    {
+        m_field_edges->setVisible(m_mesh_shown && m_show_wireframe);
+    }
     if (nullptr != m_mesh_points)
     {
         m_mesh_points->setVisible(m_mesh_shown && m_show_points);
@@ -514,11 +520,16 @@ void RDomainWidget::applyMeshVisibility()
 
 void RDomainWidget::setMeshOpacity(float opacity)
 {
+    m_mesh_opacity = opacity;
     if (nullptr != m_mesh_frame)
     {
         m_mesh_frame->setOpacity(opacity);
-        update();
     }
+    if (nullptr != m_field_edges)
+    {
+        m_field_edges->setOpacity(opacity);
+    }
+    update();
 }
 
 void RDomainWidget::setFieldOpacity(float opacity)
@@ -553,6 +564,15 @@ void RDomainWidget::updateScalarField(
     RScalarField * scalar_field = field.get();
     installField(std::move(field));
     m_scalar_field = (m_field == scalar_field) ? scalar_field : nullptr;
+    if (m_scalar_field && indices.shape(1) == 4)
+    {
+        auto edges = std::make_unique<RScreenLines>(vertices, indices, 1.5f);
+        edges->setColor(QVector4D(0.07f, 0.08f, 0.09f, 1.0f));
+        edges->setOpacity(m_mesh_opacity);
+        m_field_edges = edges.get();
+        m_scene.addDrawable(std::move(edges));
+        applyMeshVisibility();
+    }
 }
 
 void RDomainWidget::setColormap(std::string const & name)
@@ -703,6 +723,8 @@ void RDomainWidget::colorByBoundary()
 
 void RDomainWidget::clearCellColoring()
 {
+    m_scene.removeDrawable(m_field_edges);
+    m_field_edges = nullptr;
     m_scene.removeDrawable(m_field);
     m_field = nullptr;
     m_scalar_field = nullptr;
