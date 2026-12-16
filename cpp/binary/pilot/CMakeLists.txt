@@ -109,6 +109,12 @@ set_target_properties(
 )
 
 if(APPLE)
+    set_target_properties(pilot PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_NAME Pilot
+        MACOSX_BUNDLE_GUI_IDENTIFIER net.solvcon.pilot
+        MACOSX_BUNDLE_SHORT_VERSION_STRING 0.0.0
+        MACOSX_BUNDLE_BUNDLE_VERSION 1
+    )
     find_library(APPLE_FWK_QUARTZ_CORE QuartzCore REQUIRED)
 
     target_link_libraries(
