@@ -18,7 +18,6 @@
 #include <solvcon/universe/World.hpp>
 
 #include <memory>
-#include <span>
 #include <string>
 #include <vector>
 
@@ -47,16 +46,23 @@ public:
     virtual bool can_draw_shape() const = 0;
 
     /**
-     * Paint the rubber-band preview of the gesture world `points` in
-     * `color`. Sets the shared preview pen, then defers to `paint_outline`.
+     * Paint the rubber-band preview of the gesture `points` in `color`. Sets
+     * the shared preview pen, then defers to `paint_outline`.
+     *
+     * The points are in world coordinates: the press point, then the live
+     * pointer.
      */
     void paint_preview(QPainter & painter,
                        ViewTransform2dFp64 const & view,
                        QColor const & color,
-                       std::span<Point3dFp64 const> points) const;
+                       PointPadFp64 const & points) const;
 
-    /// Commit the shape described by the gesture world `points` into `world`.
-    virtual void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const = 0;
+    /**
+     * Commit the shape described by the gesture `points`, in world
+     * coordinates, into `world`. A drag tool gets its press and release
+     * points.
+     */
+    virtual void commit(WorldFp64 & world, PointPadFp64 const & points) const = 0;
 
 protected:
 
@@ -64,7 +70,7 @@ protected:
     /// set on `painter` by `paint_preview`.
     virtual void paint_outline(QPainter & painter,
                                ViewTransform2dFp64 const & view,
-                               std::span<Point3dFp64 const> points) const = 0;
+                               PointPadFp64 const & points) const = 0;
 
 }; /* end class DrawToolBase */
 

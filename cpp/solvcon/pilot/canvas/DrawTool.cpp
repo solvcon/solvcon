@@ -23,7 +23,7 @@ void DrawToolBase::paint_preview(
     QPainter & painter,
     ViewTransform2dFp64 const & view,
     QColor const & color,
-    std::span<Point3dFp64 const> points) const
+    PointPadFp64 const & points) const
 {
     QPen pen(color);
     pen.setCosmetic(true);
@@ -49,11 +49,11 @@ public:
 
     bool can_draw_shape() const override { return false; }
 
-    void commit(WorldFp64 &, std::span<Point3dFp64 const>) const override {}
+    void commit(WorldFp64 &, PointPadFp64 const &) const override {}
 
 protected:
 
-    void paint_outline(QPainter &, ViewTransform2dFp64 const &, std::span<Point3dFp64 const>) const override {}
+    void paint_outline(QPainter &, ViewTransform2dFp64 const &, PointPadFp64 const &) const override {}
 
 }; /* end class SelectTool */
 
@@ -69,14 +69,14 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    void commit(WorldFp64 & world, PointPadFp64 const & points) const override
     {
         if (points.size() < 2)
         {
             throw std::invalid_argument("CircleTool::commit: need at least two points");
         }
-        Point3dFp64 const & center = points.front();
-        Point3dFp64 const & rim = points.back();
+        Point3dFp64 const center = points.get(0);
+        Point3dFp64 const rim = points.get(points.size() - 1);
         world.add_circle(center.x(), center.y(), (rim - center).calc_length());
     }
 
@@ -84,14 +84,14 @@ protected:
 
     void paint_outline(QPainter & painter,
                        ViewTransform2dFp64 const & view,
-                       std::span<Point3dFp64 const> points) const override
+                       PointPadFp64 const & points) const override
     {
         if (points.size() < 2)
         {
             throw std::invalid_argument("CircleTool::paint_outline: need at least two points");
         }
-        Point3dFp64 const & center = points.front();
-        Point3dFp64 const & rim = points.back();
+        Point3dFp64 const center = points.get(0);
+        Point3dFp64 const rim = points.get(points.size() - 1);
         double const radius = (rim - center).calc_length();
         if (radius <= 0.0)
         {
@@ -115,15 +115,15 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    void commit(WorldFp64 & world, PointPadFp64 const & points) const override
     {
         if (points.size() < 2)
         {
             throw std::invalid_argument("LineTool::commit: need at least two points");
         }
 
-        Point3dFp64 const & p0 = points.front();
-        Point3dFp64 const & p1 = points.back();
+        Point3dFp64 const p0 = points.get(0);
+        Point3dFp64 const p1 = points.get(points.size() - 1);
         world.add_line(p0.x(), p0.y(), p1.x(), p1.y());
     }
 
@@ -131,14 +131,14 @@ protected:
 
     void paint_outline(QPainter & painter,
                        ViewTransform2dFp64 const & view,
-                       std::span<Point3dFp64 const> points) const override
+                       PointPadFp64 const & points) const override
     {
         if (points.size() < 2)
         {
             throw std::invalid_argument("LineTool::paint_outline: need at least two points");
         }
 
-        painter.drawLine(view.screen_from_world(points.front()).asQPointF(), view.screen_from_world(points.back()).asQPointF());
+        painter.drawLine(view.screen_from_world(points.get(0)).asQPointF(), view.screen_from_world(points.get(points.size() - 1)).asQPointF());
     }
 
 }; /* end class LineTool */
@@ -158,15 +158,15 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    void commit(WorldFp64 & world, PointPadFp64 const & points) const override
     {
         if (points.size() < 2)
         {
             throw std::invalid_argument("TriangleTool::commit: need at least two points");
         }
 
-        Point3dFp64 const & anchor = points.front();
-        Point3dFp64 const & corner = points.back();
+        Point3dFp64 const anchor = points.get(0);
+        Point3dFp64 const corner = points.get(points.size() - 1);
         double const apex_x = (anchor.x() + corner.x()) * 0.5;
         world.add_triangle(anchor.x(), anchor.y(), corner.x(), anchor.y(), apex_x, corner.y());
     }
@@ -175,15 +175,15 @@ protected:
 
     void paint_outline(QPainter & painter,
                        ViewTransform2dFp64 const & view,
-                       std::span<Point3dFp64 const> points) const override
+                       PointPadFp64 const & points) const override
     {
         if (points.size() < 2)
         {
             throw std::invalid_argument("TriangleTool::paint_outline: need at least two points");
         }
 
-        Point3dFp64 const & anchor = points.front();
-        Point3dFp64 const & corner = points.back();
+        Point3dFp64 const anchor = points.get(0);
+        Point3dFp64 const corner = points.get(points.size() - 1);
         double const apex_x = (anchor.x() + corner.x()) * 0.5;
         QPolygonF const corners{view.screen_from_world(anchor).asQPointF(),
                                 view.screen_from_world(Point3dFp64(corner.x(), anchor.y())).asQPointF(),
@@ -205,15 +205,15 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    void commit(WorldFp64 & world, PointPadFp64 const & points) const override
     {
         if (points.size() < 2)
         {
             throw std::invalid_argument("RectangleTool::commit: need at least two points");
         }
 
-        Point3dFp64 const & corner0 = points.front();
-        Point3dFp64 const & corner1 = points.back();
+        Point3dFp64 const corner0 = points.get(0);
+        Point3dFp64 const corner1 = points.get(points.size() - 1);
         double const min_x = std::min(corner0.x(), corner1.x());
         double const max_x = std::max(corner0.x(), corner1.x());
         double const min_y = std::min(corner0.y(), corner1.y());
@@ -225,14 +225,14 @@ protected:
 
     void paint_outline(QPainter & painter,
                        ViewTransform2dFp64 const & view,
-                       std::span<Point3dFp64 const> points) const override
+                       PointPadFp64 const & points) const override
     {
         if (points.size() < 2)
         {
             throw std::invalid_argument("RectangleTool::paint_outline: need at least two points");
         }
 
-        painter.drawRect(QRectF(view.screen_from_world(points.front()).asQPointF(), view.screen_from_world(points.back()).asQPointF()).normalized());
+        painter.drawRect(QRectF(view.screen_from_world(points.get(0)).asQPointF(), view.screen_from_world(points.get(points.size() - 1)).asQPointF()).normalized());
     }
 
 }; /* end class RectangleTool */
@@ -251,15 +251,15 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    void commit(WorldFp64 & world, PointPadFp64 const & points) const override
     {
         if (points.size() < 2)
         {
             throw std::invalid_argument("EllipseTool::commit: need at least two points");
         }
 
-        Point3dFp64 const & center = points.front();
-        Point3dFp64 const & corner = points.back();
+        Point3dFp64 const center = points.get(0);
+        Point3dFp64 const corner = points.get(points.size() - 1);
         world.add_ellipse(center.x(), center.y(), std::fabs(corner.x() - center.x()), std::fabs(corner.y() - center.y()));
     }
 
@@ -267,15 +267,15 @@ protected:
 
     void paint_outline(QPainter & painter,
                        ViewTransform2dFp64 const & view,
-                       std::span<Point3dFp64 const> points) const override
+                       PointPadFp64 const & points) const override
     {
         if (points.size() < 2)
         {
             throw std::invalid_argument("EllipseTool::paint_outline: need at least two points");
         }
 
-        Point3dFp64 const & center = points.front();
-        Point3dFp64 const & corner = points.back();
+        Point3dFp64 const center = points.get(0);
+        Point3dFp64 const corner = points.get(points.size() - 1);
         double const rx_px = view.zoom() * std::fabs(corner.x() - center.x());
         double const ry_px = view.zoom() * std::fabs(corner.y() - center.y());
         painter.drawEllipse(view.screen_from_world(center).asQPointF(), rx_px, ry_px);

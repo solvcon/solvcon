@@ -129,6 +129,7 @@ void R2DWidget::setDrawTool(std::string const & name)
 
     finishEdit();
     m_drawing = false;
+    clearDrawPoints();
     m_selected = -1;
     m_editing = -1;
     clearNodeSelection();
@@ -235,6 +236,7 @@ void R2DWidget::updateWorld(std::shared_ptr<WorldFp64> const & world)
 {
     // Close any edit gesture on the outgoing world before swapping it out.
     finishEdit();
+    clearDrawPoints();
     m_world = world;
     // A new world invalidates any shape id we held selected or highlighted;
     // the display toggles persist so the overlay mode carries across worlds.
@@ -329,17 +331,37 @@ bool R2DWidget::saveSvg(std::string const & filename, Overlay2dOptions const & o
 
 void R2DWidget::paintDrawPreview(QPainter & painter) const
 {
-    if (!m_drawing)
+    // A gesture keeps at least the first point and the pointer.
+    size_t const npoint = m_draw_points->size();
+    if (npoint < 2)
     {
         return;
     }
-    // avoid painting when the canvas is just re-entered
-    if (m_draw_current == m_draw_start)
+    QColor const color = qcolor(m_palette.draw_preview);
+    // Nothing to outline before the pointer leaves the only placed point.
+    if (npoint > 2 || m_draw_points->get(0) != m_draw_points->get(1))
     {
-        return;
+        m_tool->paint_preview(painter, m_view, color, *m_draw_points);
     }
-    std::array<Point3dFp64, 2> const points{m_draw_start, m_draw_current};
-    m_tool->paint_preview(painter, m_view, qcolor(m_palette.draw_preview), points);
+}
+
+void R2DWidget::setFirstDrawPoint(QPointF const & pos)
+{
+    Point3dFp64 const point = m_view.world_from_screen(pos);
+    m_draw_points = PointPadFp64::construct(/*ndim*/ 2);
+    m_draw_points->append(point);
+    m_draw_points->append(point);
+}
+
+void R2DWidget::setDrawCursorPoint(QPointF const & pos)
+{
+    m_draw_points->set_at(m_draw_points->size() - 1, m_view.world_from_screen(pos));
+}
+
+void R2DWidget::clearDrawPoints()
+{
+    m_draw_points = PointPadFp64::construct(/*ndim*/ 2);
+    update();
 }
 
 void R2DWidget::paintSelection(QPainter & painter) const
@@ -759,8 +781,7 @@ void R2DWidget::mousePressEvent(QMouseEvent * event)
         {
             // Anchor the drag in world space so it is robust to any pan or
             // zoom that happens mid-stroke.
-            m_draw_start = m_view.world_from_screen(pos);
-            m_draw_current = m_draw_start;
+            setFirstDrawPoint(pos);
             m_drawing = true;
             event->accept();
             return;
@@ -828,7 +849,7 @@ void R2DWidget::mouseMoveEvent(QMouseEvent * event)
     QPointF const pos = event->position();
     if (m_drawing)
     {
-        m_draw_current = m_view.world_from_screen(pos);
+        setDrawCursorPoint(pos);
         update();
         event->accept();
         return;
@@ -889,15 +910,15 @@ void R2DWidget::mouseReleaseEvent(QMouseEvent * event)
     {
         m_drawing = false;
 
-        double const drag_px = m_view.zoom() * (m_draw_current - m_draw_start).calc_length();
+        // The pad holds the press point and the release point.
+        double const drag_px = m_view.zoom() * (m_draw_points->get(1) - m_draw_points->get(0)).calc_length();
 
         if (m_world && drag_px >= MIN_DRAW_DRAG_PX)
         {
-            std::array<Point3dFp64, 2> const points{m_draw_start, m_draw_current};
-            m_tool->commit(*m_world, points);
+            m_tool->commit(*m_world, *m_draw_points);
         }
 
-        update();
+        clearDrawPoints();
         event->accept();
         return;
     }
