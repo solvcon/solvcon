@@ -737,6 +737,7 @@ class SOLVCON_PYTHON_WRAPPER_VISIBILITY WrapR2DWidget
                 "selectedShape",
                 &wrapped_type::selectedShape,
                 &wrapped_type::setSelectedShape)
+            .def("duplicateSelection", &wrapped_type::duplicateSelection)
             .def_property(
                 "editingShape",
                 &wrapped_type::editingShape,

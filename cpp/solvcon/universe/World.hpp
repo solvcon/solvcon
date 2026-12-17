@@ -249,6 +249,72 @@ struct RingEntry
 }; /* end struct RingEntry */
 
 /**
+ * Line pattern of a shape's stroke.
+ *
+ * @ingroup group_geometry
+ */
+enum class StrokeStyle : uint8_t
+{
+    SOLID = 0,
+    DASH = 1,
+    DOT = 2,
+}; /* end enum class StrokeStyle */
+
+/**
+ * How a shape is drawn: its stroke and its fill. Colors are packed RGBA,
+ * 0xRRGGBBAA. A stroke color of 0 means the canvas theme color, a stroke
+ * width of 0 means the canvas default width, and a fill with zero alpha
+ * means no fill.
+ *
+ * @ingroup group_geometry
+ */
+class ShapeStyle
+{
+
+public:
+
+    ShapeStyle() = default;
+    ShapeStyle(uint32_t stroke_color, float stroke_width, uint32_t fill_color, StrokeStyle stroke_style)
+        : m_stroke_color(stroke_color)
+        , m_fill_color(fill_color)
+        , m_stroke_style(stroke_style)
+    {
+        set_stroke_width(stroke_width);
+    }
+
+    uint32_t stroke_color() const { return m_stroke_color; }
+    void set_stroke_color(uint32_t value) { m_stroke_color = value; }
+
+    float stroke_width() const { return m_stroke_width; }
+    void set_stroke_width(float value);
+
+    uint32_t fill_color() const { return m_fill_color; }
+    void set_fill_color(uint32_t value) { m_fill_color = value; }
+
+    StrokeStyle stroke_style() const { return m_stroke_style; }
+    void set_stroke_style(StrokeStyle value) { m_stroke_style = value; }
+
+    bool has_fill() const { return (m_fill_color & 0xFFU) != 0; }
+    bool operator==(ShapeStyle const & other) const = default;
+
+private:
+
+    uint32_t m_stroke_color = 0;
+    float m_stroke_width = 0.0F; ///< In screen pixels.
+    uint32_t m_fill_color = 0;
+    StrokeStyle m_stroke_style = StrokeStyle::SOLID;
+}; /* end class ShapeStyle */
+
+inline void ShapeStyle::set_stroke_width(float value)
+{
+    if (!std::isfinite(value) || value < 0.0F)
+    {
+        throw std::invalid_argument(std::format("ShapeStyle: stroke_width must be finite and not negative, got {}", value));
+    }
+    m_stroke_width = value;
+}
+
+/**
  * Lightweight record mapping a shape ID to the segment and curve ranges
  * it owns in the world's pads. A shape may own segments only
  * (triangle, line, rectangle), curves only (ellipse, circle), or both.
@@ -268,6 +334,8 @@ struct ShapeRecord
 
     /// Oriented bounding box, kept in double whatever the world's value type.
     OrientedBoundBox3d<double> obb;
+
+    ShapeStyle style; ///< Stroke and fill the canvas draws the shape with.
 }; /* end struct ShapeRecord */
 
 /**
@@ -621,15 +689,35 @@ public:
     void translate_shape(int32_t shape_id, value_type dx, value_type dy);
 
     /**
+     * Add a copy of a shape moved by (dx, dy) on top of the draw order and
+     * return its id. The copy takes the geometry as it stands, with the
+     * type, oriented bounding box, and style, so a turned or point-edited
+     * shape copies as it looks. Undo removes the copy.
+     */
+    int32_t duplicate_shape(int32_t shape_id, value_type dx, value_type dy);
+
+    /**
      * Rotate all segments and curves belonging to a shape by `angle`
      * radians (counter-clockwise in world space) about the pivot (cx, cy).
      */
     void rotate_shape(int32_t shape_id, value_type angle, value_type cx, value_type cy);
 
     /**
+     * Scale a shape by `sx` along the x axis of its oriented bounding box and
+     * `sy` along the box's y axis, about the pivot (cx, cy), so a turned
+     * shape stretches along its own sides. A CIRCLE or SQUARE scaled unevenly
+     * becomes an ELLIPSE or RECTANGLE; an undo restores the type.
+     *
+     * @throw std::invalid_argument if a factor is not finite and positive.
+     */
+    void scale_shape(int32_t shape_id, value_type sx, value_type sy, value_type cx, value_type cy);
+
+    /**
      * Move the given control points of a shape by (dx, dy), leaving the rest
      * in place. The oriented bounding box is refitted around the new geometry
-     * and keeps its orientation.
+     * and keeps its orientation. A RECTANGLE or SQUARE becomes a POLYGON, and
+     * an ELLIPSE or CIRCLE a PATH, since the moved points no longer keep the
+     * shape they had; an undo restores the type.
      *
      * @throw std::out_of_range if a reference falls outside the shape.
      */
@@ -716,6 +804,30 @@ public:
 
     size_t nshape() const { return m_nshape; }
 
+    ShapeStyle const & shape_style(int32_t shape_id) const { return find_shape_or_throw(shape_id).style; }
+
+    /// Change how a shape is drawn. Records an undo step unless nothing changes.
+    void set_shape_style(int32_t shape_id, ShapeStyle const & style);
+
+    /**
+     * Ids of the live shapes from the bottom of the stack to the top: the
+     * order the canvas paints them in, so a later shape covers an earlier one.
+     */
+    std::vector<int32_t> draw_order() const;
+
+    /// Move a shape to the top of the stack. Each move records an undo step.
+    void bring_to_front(int32_t shape_id) { reorder(shape_id, m_draw_order.size() - 1); }
+    /// Move a shape to the bottom of the stack.
+    void send_to_back(int32_t shape_id) { reorder(shape_id, 0); }
+    /// Move a shape above the next live shape over it, if any.
+    void bring_forward(int32_t shape_id);
+    /// Move a shape below the next live shape under it, if any.
+    void send_backward(int32_t shape_id);
+
+    /// The style a newly added shape starts with.
+    ShapeStyle const & default_shape_style() const { return m_default_style; }
+    void set_default_shape_style(ShapeStyle const & style) { m_default_style = style; }
+
     uint64_t state_stamp() const { return m_state_stamp; }
 
     /**
@@ -767,6 +879,11 @@ public:
      * Includes bare curves (added via add_bezier) and live shape curves.
      */
     std::shared_ptr<curve_pad_type> collect_live_curves() const;
+
+    /// Segments that belong to no shape, such as those added by add_segment.
+    std::shared_ptr<segment_pad_type> collect_bare_segments() const;
+    /// Curves that belong to no shape, such as those added by add_bezier.
+    std::shared_ptr<curve_pad_type> collect_bare_curves() const;
 
     /**
      * Remove all geometry entities (points, segments, curves, shapes)
@@ -902,6 +1019,9 @@ private:
     // TODO: Replace std::vector with a custom SoA container and BoundBoxPad
     // auxiliary class. Consider moving the registry into the R-tree.
     std::vector<ShapeRecord> m_shape_registry;
+    // TODO: Replace std::vector with a container that supports moving an
+    // element, once the stack order settles.
+    std::vector<int32_t> m_draw_order; ///< Every shape id, live or DEAD, bottom of the stack first.
 
     // TODO: Replace std::vector with SimpleCollector or fold into the same
     // SoA container as m_shape_registry (see the TODO above).
@@ -910,6 +1030,7 @@ private:
     size_t m_nshape = 0; ///< Count of live (non-DEAD) shapes.
     uint64_t m_state_stamp = 0; ///< Moves on every change; see state_stamp().
     std::unique_ptr<rtree_type> m_rtree; ///< Spatial index for shapes for viewport query.
+    ShapeStyle m_default_style; ///< Style given to each new shape.
 
     /// The kind of an undoable shape change.
     enum class ShapeOp : uint8_t
@@ -918,7 +1039,10 @@ private:
         REMOVE,
         TRANSLATE,
         ROTATE,
+        SCALE,
         MOVE_POINTS,
+        STYLE,
+        REORDER,
     }; /* end enum class ShapeOp */
 
     /// Record of a single shape change, for undo/redo.
@@ -927,23 +1051,51 @@ private:
         ShapeOp op = ShapeOp::CREATE;
         int32_t shape_id = -1;
         ShapeType type = ShapeType::DEAD; ///< Shape type to restore on undo or redo.
+        ShapeType retype = ShapeType::DEAD; ///< Type a MOVE_POINTS or SCALE turned the shape into, or DEAD when it kept its type.
 
         value_type dx = 0; ///< Net x of a TRANSLATE or MOVE_POINTS.
         value_type dy = 0; ///< Net y of a TRANSLATE or MOVE_POINTS.
         value_type angle = 0; ///< Net angle of a ROTATE, in radians.
-        value_type cx = 0; ///< Pivot x of a ROTATE.
-        value_type cy = 0; ///< Pivot y of a ROTATE.
+        value_type cx = 0; ///< Pivot x of a ROTATE or SCALE.
+        value_type cy = 0; ///< Pivot y of a ROTATE or SCALE.
+        value_type sx = 1; ///< Net factor of a SCALE along the box's x axis.
+        value_type sy = 1; ///< Net factor of a SCALE along the box's y axis.
 
         // NOLINTNEXTLINE(readability-redundant-member-init)
         ShapePointRefPad refs{}; ///< Points a MOVE_POINTS moved.
+
+        // NOLINTNEXTLINE(readability-redundant-member-init)
+        ShapeStyle style_before{}; ///< Style a STYLE change replaced.
+        // NOLINTNEXTLINE(readability-redundant-member-init)
+        ShapeStyle style_after{}; ///< Style a STYLE change set.
+
+        size_t order_from = 0; ///< Stack position a REORDER moved the shape from.
+        size_t order_to = 0; ///< Stack position a REORDER moved the shape to.
     }; /* end struct ShapeOperationRecord */
 
     /// Translate a shape's geometry in place and reindex it.
     void apply_translate(int32_t shape_id, value_type dx, value_type dy);
     /// Rotate a shape's geometry about (cx, cy) and reindex it.
     void apply_rotate(int32_t shape_id, value_type angle, value_type cx, value_type cy);
+    /// Scale a shape's geometry along its box axes about (cx, cy) and reindex it.
+    void apply_scale(int32_t shape_id, value_type sx, value_type sy, value_type cx, value_type cy);
     /// Move some control points of a shape, refit its oriented box, and reindex it.
     void translate_points(int32_t shape_id, ShapePointRefPad const & refs, value_type dx, value_type dy);
+    /**
+     * The type a shape of type @p type becomes once its control points move
+     * freely. A rectangle or square is no longer one after a corner moves,
+     * and an ellipse or circle no longer one after a control point moves;
+     * the other types stay what they are.
+     */
+    static ShapeType freeform_type(ShapeType type);
+    /// Stack position of `shape_id` in the draw order.
+    size_t draw_position(int32_t shape_id) const;
+    /// Move a live shape to stack position `to` and record the move.
+    void reorder(int32_t shape_id, size_t to);
+    /// Move the entry at stack position `from` to `to`, shifting those between.
+    void apply_reorder(size_t from, size_t to);
+    /// Set a shape's type, giving a shape that becomes a POLYGON its outer ring.
+    void set_shape_type(ShapeRecord & rec, ShapeType type);
     /**
      * Refit a shape's oriented bounding box tightly around its control
      * points, keeping the box's current orientation.
@@ -987,7 +1139,7 @@ int32_t World<T>::register_shape(ShapeType type,
                                  uint8_t ring_ndim)
 {
     auto shape_id = static_cast<int32_t>(m_shape_registry.size());
-    m_shape_registry.push_back(ShapeRecord{type, segment_offset, segment_count, curve_offset, curve_count, ring_offset, ring_count, ring_ndim, {}}); // NOLINT(modernize-use-designated-initializers)
+    m_shape_registry.push_back(ShapeRecord{type, segment_offset, segment_count, curve_offset, curve_count, ring_offset, ring_count, ring_ndim, {}, m_default_style}); // NOLINT(modernize-use-designated-initializers)
     ++m_nshape;
     bbox_type const bb = compute_shape_bbox(m_shape_registry[shape_id]);
 
@@ -996,6 +1148,7 @@ int32_t World<T>::register_shape(ShapeType type,
     m_shape_registry[shape_id].obb = OrientedBoundBox3d<double>(
         BoundBox3d<double>(bb.min_x(), bb.min_y(), bb.min_z(), bb.max_x(), bb.max_y(), bb.max_z()));
     m_rtree->insert(ShapeEntry<T>{shape_id, bb});
+    m_draw_order.push_back(shape_id);
 
     // Record the creation so undo removes the shape and redo brings it back
     // with the same type.
@@ -1305,6 +1458,55 @@ void World<T>::translate_shape(int32_t shape_id, value_type dx, value_type dy)
 }
 
 template <typename T>
+int32_t World<T>::duplicate_shape(int32_t shape_id, value_type dx, value_type dy)
+{
+    // Copy the record, since appending to the registries may move it.
+    ShapeRecord const src = find_shape_or_throw(shape_id);
+
+    size_t const segment_offset = m_segments->size();
+    for (size_t i = 0; i < src.segment_count; ++i)
+    {
+        m_segments->append(m_segments->get(src.segment_offset + i));
+        size_t const idx = segment_offset + i;
+        m_segments->x0(idx) += dx;
+        m_segments->y0(idx) += dy;
+        m_segments->x1(idx) += dx;
+        m_segments->y1(idx) += dy;
+    }
+    size_t const curve_offset = m_curves->size();
+    for (size_t i = 0; i < src.curve_count; ++i)
+    {
+        m_curves->append(m_curves->get(src.curve_offset + i));
+        size_t const idx = curve_offset + i;
+        m_curves->x0(idx) += dx;
+        m_curves->y0(idx) += dy;
+        m_curves->x1(idx) += dx;
+        m_curves->y1(idx) += dy;
+        m_curves->x2(idx) += dx;
+        m_curves->y2(idx) += dy;
+        m_curves->x3(idx) += dx;
+        m_curves->y3(idx) += dy;
+    }
+    size_t const ring_offset = m_ring_registry.size();
+    for (size_t r = 0; r < src.ring_count; ++r)
+    {
+        RingEntry ring = m_ring_registry[src.ring_offset + r];
+        ring.segment_offset = segment_offset + (ring.segment_offset - src.segment_offset);
+        m_ring_registry.push_back(ring);
+    }
+
+    int32_t const copy_id = register_shape(
+        src.type, segment_offset, src.segment_count, curve_offset, src.curve_count, ring_offset, src.ring_count, src.ring_ndim);
+    // The new record starts axis-aligned and in the default style; take the
+    // source's turned box and style instead.
+    ShapeRecord & rec = m_shape_registry[static_cast<size_t>(copy_id)];
+    rec.obb = src.obb;
+    rec.obb.translate(dx, dy);
+    rec.style = src.style;
+    return copy_id;
+}
+
+template <typename T>
 void World<T>::apply_rotate(int32_t shape_id, value_type angle, value_type cx, value_type cy)
 {
     ShapeRecord & rec = m_shape_registry[static_cast<size_t>(shape_id)];
@@ -1360,6 +1562,70 @@ void World<T>::rotate_shape(int32_t shape_id, value_type angle, value_type cx, v
     }
     apply_rotate(shape_id, angle, cx, cy);
     record_op({.op = ShapeOp::ROTATE, .shape_id = shape_id, .angle = angle, .cx = cx, .cy = cy});
+}
+
+template <typename T>
+void World<T>::apply_scale(int32_t shape_id, value_type sx, value_type sy, value_type cx, value_type cy)
+{
+    ShapeRecord & rec = m_shape_registry[static_cast<size_t>(shape_id)];
+    m_rtree->remove(ShapeEntry<T>{shape_id, compute_shape_bbox(rec)});
+
+    // Along the box's x axis u and y axis v = (-uy, ux), which a positive
+    // scale leaves where they are.
+    T const ux = static_cast<T>(rec.obb.ux());
+    T const uy = static_cast<T>(rec.obb.uy());
+    auto scale = [&](T & x, T & y)
+    {
+        T const dx = x - cx;
+        T const dy = y - cy;
+        T const a = sx * (dx * ux + dy * uy);
+        T const b = sy * (-dx * uy + dy * ux);
+        x = cx + a * ux - b * uy;
+        y = cy + a * uy + b * ux;
+    };
+
+    for (uint32_t i = 0; i < rec.segment_count; ++i)
+    {
+        size_t const idx = rec.segment_offset + i;
+        scale(m_segments->x0(idx), m_segments->y0(idx));
+        scale(m_segments->x1(idx), m_segments->y1(idx));
+    }
+    for (uint32_t i = 0; i < rec.curve_count; ++i)
+    {
+        size_t const idx = rec.curve_offset + i;
+        scale(m_curves->x0(idx), m_curves->y0(idx));
+        scale(m_curves->x1(idx), m_curves->y1(idx));
+        scale(m_curves->x2(idx), m_curves->y2(idx));
+        scale(m_curves->x3(idx), m_curves->y3(idx));
+    }
+
+    rec.obb.scale(sx, sy, cx, cy);
+    m_rtree->insert(ShapeEntry<T>{shape_id, compute_shape_bbox(rec)});
+    mark_changed();
+}
+
+template <typename T>
+void World<T>::scale_shape(int32_t shape_id, value_type sx, value_type sy, value_type cx, value_type cy)
+{
+    find_shape_or_throw(shape_id);
+    if (!(std::isfinite(sx) && sx > 0) || !(std::isfinite(sy) && sy > 0))
+    {
+        throw std::invalid_argument(std::format("World::scale_shape: factors ({}, {}) must be finite and positive", sx, sy));
+    }
+    if (sx == value_type(1) && sy == value_type(1))
+    {
+        return;
+    }
+    ShapeRecord & rec = m_shape_registry[static_cast<size_t>(shape_id)];
+    ShapeType const type = rec.type;
+    ShapeType retype = ShapeType::DEAD;
+    if (sx != sy && (type == ShapeType::CIRCLE || type == ShapeType::SQUARE))
+    {
+        retype = type == ShapeType::CIRCLE ? ShapeType::ELLIPSE : ShapeType::RECTANGLE;
+        set_shape_type(rec, retype);
+    }
+    apply_scale(shape_id, sx, sy, cx, cy);
+    record_op({.op = ShapeOp::SCALE, .shape_id = shape_id, .type = type, .retype = retype, .cx = cx, .cy = cy, .sx = sx, .sy = sy});
 }
 
 template <typename T>
@@ -1441,8 +1707,132 @@ void World<T>::move_shape_points(int32_t shape_id, ShapePointRefPad const & refs
     {
         return;
     }
+    ShapeType const type = rec.type;
+    ShapeType const moved_type = freeform_type(type);
+    ShapeType const retype = moved_type == type ? ShapeType::DEAD : moved_type;
+    if (retype != ShapeType::DEAD)
+    {
+        set_shape_type(m_shape_registry[static_cast<size_t>(shape_id)], retype);
+    }
     translate_points(shape_id, refs, dx, dy);
-    record_op({.op = ShapeOp::MOVE_POINTS, .shape_id = shape_id, .dx = dx, .dy = dy, .refs = refs});
+    record_op({.op = ShapeOp::MOVE_POINTS, .shape_id = shape_id, .type = type, .retype = retype, .dx = dx, .dy = dy, .refs = refs});
+}
+
+template <typename T>
+ShapeType World<T>::freeform_type(ShapeType type)
+{
+    switch (type)
+    {
+    case ShapeType::RECTANGLE:
+    case ShapeType::SQUARE: return ShapeType::POLYGON;
+    case ShapeType::ELLIPSE:
+    case ShapeType::CIRCLE: return ShapeType::PATH;
+    default: return type;
+    }
+}
+
+template <typename T>
+void World<T>::set_shape_type(ShapeRecord & rec, ShapeType type)
+{
+    // The rectangle segments run counter-clockwise as one closed chain, which
+    // is the outer ring a POLYGON needs. The ring stays when an undo restores
+    // the rectangle, so a redo finds it in place.
+    if (type == ShapeType::POLYGON && rec.ring_count == 0)
+    {
+        rec.ring_offset = m_ring_registry.size();
+        rec.ring_count = 1;
+        rec.ring_ndim = 2;
+        m_ring_registry.push_back(RingEntry{.segment_offset = rec.segment_offset, .segment_count = rec.segment_count, .role = RingRole::OUTER});
+    }
+    rec.type = type;
+}
+
+template <typename T>
+std::vector<int32_t> World<T>::draw_order() const
+{
+    std::vector<int32_t> result;
+    result.reserve(m_nshape);
+    for (int32_t const id : m_draw_order)
+    {
+        if (m_shape_registry[static_cast<size_t>(id)].type != ShapeType::DEAD)
+        {
+            result.push_back(id);
+        }
+    }
+    return result;
+}
+
+template <typename T>
+size_t World<T>::draw_position(int32_t shape_id) const
+{
+    auto const it = std::find(m_draw_order.begin(), m_draw_order.end(), shape_id);
+    return static_cast<size_t>(it - m_draw_order.begin());
+}
+
+template <typename T>
+void World<T>::bring_forward(int32_t shape_id)
+{
+    check_shape_id(shape_id);
+    // Step over DEAD entries: a removed shape keeps its place so an undo
+    // brings it back where it was, but it covers nothing.
+    for (size_t pos = draw_position(shape_id) + 1; pos < m_draw_order.size(); ++pos)
+    {
+        if (shape_is_live(m_draw_order[pos]))
+        {
+            reorder(shape_id, pos);
+            return;
+        }
+    }
+}
+
+template <typename T>
+void World<T>::send_backward(int32_t shape_id)
+{
+    check_shape_id(shape_id);
+    for (size_t pos = draw_position(shape_id); pos > 0; --pos)
+    {
+        if (shape_is_live(m_draw_order[pos - 1]))
+        {
+            reorder(shape_id, pos - 1);
+            return;
+        }
+    }
+}
+
+template <typename T>
+void World<T>::reorder(int32_t shape_id, size_t to)
+{
+    check_shape_id(shape_id);
+    size_t const from = draw_position(shape_id);
+    if (from == to)
+    {
+        return;
+    }
+    apply_reorder(from, to);
+    record_op({.op = ShapeOp::REORDER, .shape_id = shape_id, .order_from = from, .order_to = to});
+}
+
+template <typename T>
+void World<T>::apply_reorder(size_t from, size_t to)
+{
+    int32_t const id = m_draw_order[from];
+    m_draw_order.erase(m_draw_order.begin() + static_cast<std::ptrdiff_t>(from));
+    m_draw_order.insert(m_draw_order.begin() + static_cast<std::ptrdiff_t>(to), id);
+    mark_changed();
+}
+
+template <typename T>
+void World<T>::set_shape_style(int32_t shape_id, ShapeStyle const & style)
+{
+    ShapeRecord & rec = find_shape_or_throw(shape_id);
+    if (rec.style == style)
+    {
+        return;
+    }
+    ShapeStyle const before = rec.style;
+    rec.style = style;
+    mark_changed();
+    record_op({.op = ShapeOp::STYLE, .shape_id = shape_id, .style_before = before, .style_after = style});
 }
 
 template <typename T>
@@ -1559,8 +1949,16 @@ void World<T>::remove_shape(int32_t shape_id)
 template <typename T>
 bool World<T>::is_noop(ShapeOperationRecord const & rec)
 {
+    // A point drag that ends where it started still changed the shape's type.
+    if (rec.retype != ShapeType::DEAD)
+    {
+        return false;
+    }
     return ((rec.op == ShapeOp::TRANSLATE || rec.op == ShapeOp::MOVE_POINTS) && rec.dx == value_type(0) && rec.dy == value_type(0)) ||
-           (rec.op == ShapeOp::ROTATE && rec.angle == value_type(0));
+           (rec.op == ShapeOp::ROTATE && rec.angle == value_type(0)) ||
+           (rec.op == ShapeOp::SCALE && rec.sx == value_type(1) && rec.sy == value_type(1)) ||
+           (rec.op == ShapeOp::STYLE && rec.style_before == rec.style_after) ||
+           (rec.op == ShapeOp::REORDER && rec.order_from == rec.order_to);
 }
 
 template <typename T>
@@ -1582,7 +1980,7 @@ void World<T>::record_op(ShapeOperationRecord const & rec)
         // Merge the incremental edits of one gesture (same shape, operation,
         // pivot, and moved points) into a single net record, so a drag is one
         // undo step. Translations and point moves add; rotations about a fixed
-        // pivot add their angles.
+        // pivot add their angles; scales about a fixed pivot multiply.
         if (m_has_open && m_open_operation.shape_id == rec.shape_id &&
             m_open_operation.op == rec.op && m_open_operation.cx == rec.cx &&
             m_open_operation.cy == rec.cy && m_open_operation.refs == rec.refs)
@@ -1590,6 +1988,16 @@ void World<T>::record_op(ShapeOperationRecord const & rec)
             m_open_operation.dx += rec.dx;
             m_open_operation.dy += rec.dy;
             m_open_operation.angle += rec.angle;
+            m_open_operation.sx *= rec.sx;
+            m_open_operation.sy *= rec.sy;
+            // A later step may be the one that changed the type; the first
+            // step's type stays the one an undo restores.
+            if (rec.retype != ShapeType::DEAD)
+            {
+                m_open_operation.retype = rec.retype;
+            }
+            m_open_operation.style_after = rec.style_after;
+            m_open_operation.order_to = rec.order_to;
         }
         else
         {
@@ -1620,7 +2028,25 @@ void World<T>::undo_record(ShapeOperationRecord const & rec)
     case ShapeOp::REMOVE: revive_shape(rec.shape_id, rec.type); break;
     case ShapeOp::TRANSLATE: apply_translate(rec.shape_id, -rec.dx, -rec.dy); break;
     case ShapeOp::ROTATE: apply_rotate(rec.shape_id, -rec.angle, rec.cx, rec.cy); break;
-    case ShapeOp::MOVE_POINTS: translate_points(rec.shape_id, rec.refs, -rec.dx, -rec.dy); break;
+    case ShapeOp::SCALE:
+        if (rec.retype != ShapeType::DEAD)
+        {
+            set_shape_type(m_shape_registry[static_cast<size_t>(rec.shape_id)], rec.type);
+        }
+        apply_scale(rec.shape_id, 1 / rec.sx, 1 / rec.sy, rec.cx, rec.cy);
+        break;
+    case ShapeOp::MOVE_POINTS:
+        if (rec.retype != ShapeType::DEAD)
+        {
+            set_shape_type(m_shape_registry[static_cast<size_t>(rec.shape_id)], rec.type);
+        }
+        translate_points(rec.shape_id, rec.refs, -rec.dx, -rec.dy);
+        break;
+    case ShapeOp::STYLE:
+        m_shape_registry[static_cast<size_t>(rec.shape_id)].style = rec.style_before;
+        mark_changed();
+        break;
+    case ShapeOp::REORDER: apply_reorder(rec.order_to, rec.order_from); break;
     }
 }
 
@@ -1633,7 +2059,25 @@ void World<T>::redo_record(ShapeOperationRecord const & rec)
     case ShapeOp::REMOVE: kill_shape(rec.shape_id); break;
     case ShapeOp::TRANSLATE: apply_translate(rec.shape_id, rec.dx, rec.dy); break;
     case ShapeOp::ROTATE: apply_rotate(rec.shape_id, rec.angle, rec.cx, rec.cy); break;
-    case ShapeOp::MOVE_POINTS: translate_points(rec.shape_id, rec.refs, rec.dx, rec.dy); break;
+    case ShapeOp::SCALE:
+        if (rec.retype != ShapeType::DEAD)
+        {
+            set_shape_type(m_shape_registry[static_cast<size_t>(rec.shape_id)], rec.retype);
+        }
+        apply_scale(rec.shape_id, rec.sx, rec.sy, rec.cx, rec.cy);
+        break;
+    case ShapeOp::MOVE_POINTS:
+        if (rec.retype != ShapeType::DEAD)
+        {
+            set_shape_type(m_shape_registry[static_cast<size_t>(rec.shape_id)], rec.retype);
+        }
+        translate_points(rec.shape_id, rec.refs, rec.dx, rec.dy);
+        break;
+    case ShapeOp::STYLE:
+        m_shape_registry[static_cast<size_t>(rec.shape_id)].style = rec.style_after;
+        mark_changed();
+        break;
+    case ShapeOp::REORDER: apply_reorder(rec.order_from, rec.order_to); break;
     }
 }
 
@@ -1767,6 +2211,50 @@ std::shared_ptr<typename World<T>::curve_pad_type> World<T>::collect_live_curves
 }
 
 template <typename T>
+std::shared_ptr<typename World<T>::segment_pad_type> World<T>::collect_bare_segments() const
+{
+    small_vector<bool> owned(m_segments->size(), false);
+    for (auto const & rec : m_shape_registry)
+    {
+        for (size_t i = 0; i < rec.segment_count; ++i)
+        {
+            owned[rec.segment_offset + i] = true;
+        }
+    }
+    auto result = segment_pad_type::construct(/* ndim */ 3);
+    for (size_t i = 0; i < m_segments->size(); ++i)
+    {
+        if (!owned[i])
+        {
+            result->append(m_segments->get(i));
+        }
+    }
+    return result;
+}
+
+template <typename T>
+std::shared_ptr<typename World<T>::curve_pad_type> World<T>::collect_bare_curves() const
+{
+    small_vector<bool> owned(m_curves->size(), false);
+    for (auto const & rec : m_shape_registry)
+    {
+        for (size_t i = 0; i < rec.curve_count; ++i)
+        {
+            owned[rec.curve_offset + i] = true;
+        }
+    }
+    auto result = curve_pad_type::construct(/* ndim */ 3);
+    for (size_t i = 0; i < m_curves->size(); ++i)
+    {
+        if (!owned[i])
+        {
+            result->append(m_curves->get(i));
+        }
+    }
+    return result;
+}
+
+template <typename T>
 void World<T>::clear()
 {
     m_points = point_pad_type::construct(/* ndim */ 3);
@@ -1774,6 +2262,7 @@ void World<T>::clear()
     m_curves = curve_pad_type::construct(/* ndim */ 3);
     m_bare_segment_indices.clear();
     m_shape_registry.clear();
+    m_draw_order.clear();
     m_ring_registry.clear();
     m_nshape = 0;
     m_rtree = std::make_unique<rtree_type>();

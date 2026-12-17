@@ -288,6 +288,19 @@ R2DWidget * RManager::add2DWidget()
             }
         }
 
+        // A canvas that switches its own tool moves the tool radios with it.
+        QObject::connect(
+            viewer,
+            &R2DWidget::drawToolChanged,
+            viewer,
+            [this, viewer](QString const & name)
+            {
+                if (currentR2DWidget() == viewer)
+                {
+                    setDrawTool(name.toStdString());
+                }
+            });
+
         viewer->setWindowTitle("2D canvas");
         viewer->show();
         auto * subwin = this->addSubWindow(viewer);
@@ -444,6 +457,15 @@ void RManager::redoCanvas() const
     canvas->requestRepaint();
 }
 
+void RManager::duplicateCanvas() const
+{
+    auto const * subwin = m_mdiArea ? m_mdiArea->currentSubWindow() : nullptr;
+    if (auto * canvas = subwin ? dynamic_cast<R2DWidget *>(subwin->widget()) : nullptr)
+    {
+        canvas->duplicateSelection();
+    }
+}
+
 void RManager::setUpCentral()
 {
     m_mdiArea = new QMdiArea(m_mainWindow);
@@ -533,8 +555,18 @@ void RManager::setUpEditMenuItems() const
     redo_action->setObjectName("edit.redo");
     m_shortcutManager->applyTo(redo_action, ShortcutCommand::Redo);
 
+    auto * duplicate_action = new RAction(
+        QString("Duplicate"),
+        QString("Duplicate the selected shape on the focused 2D canvas"),
+        [this]()
+        { duplicateCanvas(); },
+        m_menuModel);
+    duplicate_action->setObjectName("edit.duplicate");
+    m_shortcutManager->applyTo(duplicate_action, ShortcutCommand::Duplicate);
+
     m_menuModel->place("Edit", undo_action, 10);
     m_menuModel->place("Edit", redo_action, 20);
+    m_menuModel->place("Edit", duplicate_action, 30);
 }
 
 void RManager::setUpCameraControllersMenuItems() const

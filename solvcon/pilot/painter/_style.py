@@ -184,6 +184,20 @@ class Rules(RuleCatalog):
             """
 
     @staticmethod
+    def swatch(shades):
+        """A color swatch of the Stroke and Fill sections."""
+        return f"""
+            QToolButton#swatch {{
+                border: 1px solid {shades.border.name()};
+                border-radius: {_RADIUS}px;
+                background: {shades.base.name()};
+            }}
+            QToolButton#swatch:disabled {{
+                border-color: {shades.greyed.name()};
+            }}
+            """
+
+    @staticmethod
     def chip(shades):
         """A Layers filter chip."""
         return f"""

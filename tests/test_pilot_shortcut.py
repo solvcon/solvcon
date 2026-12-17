@@ -127,6 +127,15 @@ class ShortcutResolutionTC(unittest.TestCase):
         self.assertEqual(r["sequences"], ["Ctrl+W"])
         self.assertEqual(r["role"], "none")
 
+    def test_duplicate_resolves_to_primary_d(self):
+        # Cmd+D on macOS, Ctrl+D on Linux and Windows.
+        r = self.mgr.resolve_shortcut("edit.duplicate")
+        self.assertTrue(r["known"])
+        self.assertTrue(r["bound"])
+        self.assertFalse(r["standard"])
+        self.assertEqual(r["context"], "window")
+        self.assertEqual(r["sequences"], ["Ctrl+D"])
+
     def test_exit_carries_quit_and_platform_role(self):
         r = self.mgr.resolve_shortcut("file.exit")
         self.assertTrue(r["known"])

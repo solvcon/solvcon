@@ -306,9 +306,12 @@ class LayersPage(PaletteStyled):
         world, selected = self._selection()
         if world is None:
             return ()
-        # Newest first: the world draws in registry order, so the last shape
-        # added is on top of the canvas and the one the list names first.
-        shapes = json.loads(world.describe_state())["shapes"][::-1]
+        # Top of the stack first, the shape that covers the others, as the
+        # canvas paints them.
+        by_id = {shape["id"]: shape
+                 for shape in json.loads(world.describe_state())["shapes"]}
+        shapes = [by_id[sid] for sid in reversed(world.draw_order())
+                  if sid in by_id]
         return tuple(
             (shape["id"], shape["type"], self._name_of(shape),
              self._metric_of(world, shape), shape["id"] == selected)

@@ -282,6 +282,53 @@ class EShapeBase(object):
             M = M @ op.matrix()
         return M
 
+    def world_matrix(self, flip_y=False):
+        """
+        The affine matrix from the element's own coordinates to the World,
+        i.e., the transform chain followed by the optional mirror.
+        """
+        tm = self.transformation_matrix()
+        if flip_y:
+            tm = np.diag([1.0, -1.0, 1.0]) @ tm
+        return tm
+
+    def map_vertices(self, points, flip_y=False):
+        """
+        Map (x, y) points in the element's own coordinates to the World.
+
+        :returns: list of [x, y] lists, the form the World shape API takes.
+        """
+        tm = self.world_matrix(flip_y)
+        x, y = self.affine_transform([p[0] for p in points],
+                                     [p[1] for p in points], tm)
+        return [[float(px), float(py)] for px, py in zip(x, y)]
+
+    @staticmethod
+    def is_axis_aligned(tm, eps=1.e-12):
+        """
+        True when the affine matrix keeps horizontal and vertical lines
+        horizontal and vertical, so an axis-aligned shape stays one.
+        """
+        return abs(tm[0, 1]) <= eps and abs(tm[1, 0]) <= eps
+
+    def add_pads_as_path(self, world, flip_y=False):
+        """
+        Add the element's already-transformed pads as one PATH shape. Used
+        when the transform takes the element out of what its own World
+        shape type can hold (e.g., a rotated ellipse).
+        """
+        spad = self.spads[0] if self.spads else core.SegmentPadFp64(ndim=2)
+        cpad = self.cpads[0] if self.cpads else core.CurvePadFp64(ndim=2)
+        if len(spad) == 0 and len(cpad) == 0:
+            return None
+
+        if flip_y:
+            for pad in (spad, cpad):
+                if len(pad) != 0:
+                    pad.mirror(axis='x')
+
+        return world.add_path(segments=spad, curves=cpad)
+
     def _apply_transformation(self):
         # Apply transformation to a shape if there is a transform_attr
         if len(self.transform_chain) != 0:
@@ -338,17 +385,7 @@ class EPath(EShapeBase):
 
         :returns: the shape ID, or None for a path without geometry.
         """
-        spad = self.spads[0] if self.spads else core.SegmentPadFp64(ndim=2)
-        cpad = self.cpads[0] if self.cpads else core.CurvePadFp64(ndim=2)
-        if len(spad) == 0 and len(cpad) == 0:
-            return None
-
-        if flip_y:
-            for pad in (spad, cpad):
-                if len(pad) != 0:
-                    pad.mirror(axis='x')
-
-        return world.add_path(segments=spad, curves=cpad)
+        return self.add_pads_as_path(world, flip_y=flip_y)
 
     def calc_arc2pnts(self, start_pt, end_pt, rx, ry, phi_deg, large_arc,
                       sweep, steps=40):
@@ -748,6 +785,27 @@ class ECircle(EShapeBase):
         self._calculate()
         self._apply_transformation()
 
+    def add_to_world(self, world, flip_y=False):
+        """
+        Add the circle as a CIRCLE shape. A transform that scales the axes
+        unequally makes it an ELLIPSE, and one that rotates or skews it
+        makes it a PATH of its Bezier curves.
+
+        :returns: the shape ID, or None for a circle without radius.
+        """
+        if self.r <= 0:
+            return None
+
+        tm = self.world_matrix(flip_y)
+        if not self.is_axis_aligned(tm):
+            return self.add_pads_as_path(world, flip_y=flip_y)
+
+        (cx, cy), = self.map_vertices([(self.cx, self.cy)], flip_y)
+        rx, ry = abs(tm[0, 0]) * self.r, abs(tm[1, 1]) * self.r
+        if math.isclose(rx, ry):
+            return world.add_circle(cx=cx, cy=cy, r=rx)
+        return world.add_ellipse(cx=cx, cy=cy, rx=rx, ry=ry)
+
     def _calculate(self):
         # Use 4 cubic Bezier curves to represent the circle
         # Magic constant for circular arc approximation:
@@ -808,6 +866,25 @@ class EEllipse(EShapeBase):
         self._calculate()
         self._apply_transformation()
 
+    def add_to_world(self, world, flip_y=False):
+        """
+        Add the ellipse as an ELLIPSE shape. A transform that rotates or
+        skews it makes it a PATH of its Bezier curves, because the World
+        ELLIPSE is axis-aligned.
+
+        :returns: the shape ID, or None for an ellipse without a radius.
+        """
+        if self.rx <= 0 or self.ry <= 0:
+            return None
+
+        tm = self.world_matrix(flip_y)
+        if not self.is_axis_aligned(tm):
+            return self.add_pads_as_path(world, flip_y=flip_y)
+
+        (cx, cy), = self.map_vertices([(self.cx, self.cy)], flip_y)
+        return world.add_ellipse(cx=cx, cy=cy, rx=abs(tm[0, 0]) * self.rx,
+                                 ry=abs(tm[1, 1]) * self.ry)
+
     def _calculate(self):
         cpad = core.CurvePadFp64(ndim=2)
 
@@ -861,6 +938,35 @@ class ERectangle(EShapeBase):
         self._calculate()
         self._apply_transformation()
 
+    def corners(self):
+        x0, y0 = self.x, self.y
+        x1, y1 = self.x + self.width, self.y + self.height
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+    def add_to_world(self, world, flip_y=False):
+        """
+        Add the rectangle as a RECTANGLE shape. A transform that rotates or
+        skews it makes it a POLYGON of its four corners, because the World
+        RECTANGLE is axis-aligned. Rounded corners (`rx`, `ry`) are not
+        supported.
+
+        :returns: the shape ID, or None for a rectangle without area.
+        """
+        if self.width <= 0 or self.height <= 0:
+            return None
+
+        verts = self.map_vertices(self.corners(), flip_y)
+        if not self.is_axis_aligned(self.world_matrix(flip_y)):
+            sid = EPolygon.add_vertices_as_polygon(world, verts)
+            if sid is None:
+                return super().add_to_world(world, flip_y=flip_y)
+            return sid
+
+        xs = [v[0] for v in verts]
+        ys = [v[1] for v in verts]
+        return world.add_rectangle(x_min=min(xs), y_min=min(ys),
+                                   x_max=max(xs), y_max=max(ys))
+
     def _calculate(self):
         p1 = core.Point3dFp64(self.x, self.y, 0)
         p2 = core.Point3dFp64(self.x + self.width, self.y, 0)
@@ -886,6 +992,16 @@ class ELine(EShapeBase):
         self._calculate()
         self._apply_transformation()
 
+    def add_to_world(self, world, flip_y=False):
+        """
+        Add the line as a LINE shape. Any affine transform keeps it a line.
+
+        :returns: the shape ID.
+        """
+        (x0, y0), (x1, y1) = self.map_vertices(
+            [(self.x1, self.y1), (self.x2, self.y2)], flip_y)
+        return world.add_line(x0=x0, y0=y0, x1=x1, y1=y1)
+
     def _calculate(self):
         p1 = core.Point3dFp64(self.x1, self.y1, 0)
         p2 = core.Point3dFp64(self.x2, self.y2, 0)
@@ -907,6 +1023,17 @@ class EPolyline(EShapeBase):
 
         self._calculate()
         self._apply_transformation()
+
+    def add_to_world(self, world, flip_y=False):
+        """
+        Add the polyline as a POLYLINE shape.
+
+        :returns: the shape ID, or None for fewer than two points.
+        """
+        if len(self.points) < 2:
+            return None
+        return world.add_polyline(
+            vertices=self.map_vertices(self.points, flip_y))
 
     def _calculate(self):
         spad = core.SegmentPadFp64(ndim=2)
@@ -931,6 +1058,44 @@ class EPolygon(EShapeBase):
 
         self._calculate()
         self._apply_transformation()
+
+    @staticmethod
+    def add_vertices_as_polygon(world, verts):
+        """
+        Add World-space vertices as a POLYGON shape, rewinding them
+        counter-clockwise as the World requires. SVG lets a polygon wind
+        either way, and the y-flip of the GUI reverses the winding.
+
+        :returns: the shape ID, or None when the World rejects the ring
+            (fewer than three distinct vertices or zero area).
+        """
+        if len(verts) > 1 and verts[0] == verts[-1]:
+            verts = verts[:-1]
+        if len(verts) < 3:
+            return None
+
+        area2 = sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1)
+                    in zip(verts[-1:] + verts[:-1], verts))
+        if area2 < 0:
+            verts = verts[::-1]
+
+        try:
+            return world.add_polygon(vertices=verts)
+        except ValueError:
+            return None
+
+    def add_to_world(self, world, flip_y=False):
+        """
+        Add the polygon as a POLYGON shape. A polygon the World rejects
+        (e.g., a zero-area one) falls back to bare segments.
+
+        :returns: the shape ID, or None when no shape is registered.
+        """
+        verts = self.map_vertices(self.points, flip_y)
+        sid = self.add_vertices_as_polygon(world, verts)
+        if sid is None:
+            return super().add_to_world(world, flip_y=flip_y)
+        return sid
 
     def _calculate(self):
         spad = core.SegmentPadFp64(ndim=2)

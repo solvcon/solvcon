@@ -160,6 +160,8 @@ list_of_universe = [
     'WorldFp64',
     'PointType',
     'ShapePointRefPad',
+    'StrokeStyle',
+    'ShapeStyle',
     'PolygonPadFp32',
     'PolygonPadFp64',
     'Polygon3dFp32',

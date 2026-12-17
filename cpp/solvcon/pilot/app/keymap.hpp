@@ -134,6 +134,7 @@ enum class ShortcutCommand
 {
     Undo,
     Redo,
+    Duplicate,
     CameraReset,
     Close,
     Exit,
@@ -165,6 +166,7 @@ struct ShortcutBinding
 inline constexpr auto ALL_SHORTCUT_COMMANDS = std::to_array<ShortcutCommand>(
     {ShortcutCommand::Undo,
      ShortcutCommand::Redo,
+     ShortcutCommand::Duplicate,
      ShortcutCommand::CameraReset,
      ShortcutCommand::Close,
      ShortcutCommand::Exit,

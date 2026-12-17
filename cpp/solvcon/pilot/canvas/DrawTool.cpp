@@ -6,11 +6,13 @@
 #include <solvcon/pilot/canvas/DrawTool.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
 #include <QColor>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPen>
 #include <QPointF>
 #include <QPolygonF>
@@ -49,7 +51,7 @@ public:
 
     bool can_draw_shape() const override { return false; }
 
-    void commit(WorldFp64 &, std::span<Point3dFp64 const>) const override {}
+    int32_t commit(WorldFp64 &, std::span<Point3dFp64 const>) const override { return -1; }
 
 protected:
 
@@ -69,7 +71,7 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
     {
         if (points.size() < 2)
         {
@@ -77,7 +79,7 @@ public:
         }
         Point3dFp64 const & center = points.front();
         Point3dFp64 const & rim = points.back();
-        world.add_circle(center.x(), center.y(), (rim - center).calc_length());
+        return world.add_circle(center.x(), center.y(), (rim - center).calc_length());
     }
 
 protected:
@@ -115,7 +117,7 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
     {
         if (points.size() < 2)
         {
@@ -124,7 +126,7 @@ public:
 
         Point3dFp64 const & p0 = points.front();
         Point3dFp64 const & p1 = points.back();
-        world.add_line(p0.x(), p0.y(), p1.x(), p1.y());
+        return world.add_line(p0.x(), p0.y(), p1.x(), p1.y());
     }
 
 protected:
@@ -158,7 +160,7 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
     {
         if (points.size() < 2)
         {
@@ -168,7 +170,7 @@ public:
         Point3dFp64 const & anchor = points.front();
         Point3dFp64 const & corner = points.back();
         double const apex_x = (anchor.x() + corner.x()) * 0.5;
-        world.add_triangle(anchor.x(), anchor.y(), corner.x(), anchor.y(), apex_x, corner.y());
+        return world.add_triangle(anchor.x(), anchor.y(), corner.x(), anchor.y(), apex_x, corner.y());
     }
 
 protected:
@@ -205,7 +207,7 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
     {
         if (points.size() < 2)
         {
@@ -218,7 +220,7 @@ public:
         double const max_x = std::max(corner0.x(), corner1.x());
         double const min_y = std::min(corner0.y(), corner1.y());
         double const max_y = std::max(corner0.y(), corner1.y());
-        world.add_rectangle(min_x, min_y, max_x, max_y);
+        return world.add_rectangle(min_x, min_y, max_x, max_y);
     }
 
 protected:
@@ -251,7 +253,7 @@ public:
 
     bool can_draw_shape() const override { return true; }
 
-    void commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
     {
         if (points.size() < 2)
         {
@@ -260,7 +262,7 @@ public:
 
         Point3dFp64 const & center = points.front();
         Point3dFp64 const & corner = points.back();
-        world.add_ellipse(center.x(), center.y(), std::fabs(corner.x() - center.x()), std::fabs(corner.y() - center.y()));
+        return world.add_ellipse(center.x(), center.y(), std::fabs(corner.x() - center.x()), std::fabs(corner.y() - center.y()));
     }
 
 protected:
@@ -282,6 +284,68 @@ protected:
     }
 
 }; /* end class EllipseTool */
+
+/**
+ * A cubic Bezier bowed to the right of the drag, from the first gesture point
+ * to the second: a drag to the right in the y-up world gives a curve sagging
+ * down, like a smile. Node editing shapes it further.
+ */
+class CurveTool : public DrawToolBase
+{
+
+public:
+
+    static constexpr char const * NAME = "curve";
+
+    std::string name() const override { return NAME; }
+
+    bool can_draw_shape() const override { return true; }
+
+    int32_t commit(WorldFp64 & world, std::span<Point3dFp64 const> points) const override
+    {
+        if (points.size() < 2)
+        {
+            throw std::invalid_argument("CurveTool::commit: need at least two points");
+        }
+        auto const c = control_points(points.front(), points.back());
+        return world.add_bezier_shape(c[0], c[1], c[2], c[3]);
+    }
+
+protected:
+
+    void paint_outline(QPainter & painter,
+                       ViewTransform2dFp64 const & view,
+                       std::span<Point3dFp64 const> points) const override
+    {
+        if (points.size() < 2)
+        {
+            throw std::invalid_argument("CurveTool::paint_outline: need at least two points");
+        }
+        auto const c = control_points(points.front(), points.back());
+        QPainterPath path(view.screen_from_world(c[0]).asQPointF());
+        path.cubicTo(view.screen_from_world(c[1]).asQPointF(), view.screen_from_world(c[2]).asQPointF(), view.screen_from_world(c[3]).asQPointF());
+        painter.drawPath(path);
+    }
+
+private:
+
+    /// Bow of the control points off the chord, as a fraction of its length.
+    static constexpr double BOW = 0.4;
+
+    static std::array<Point3dFp64, 4> control_points(Point3dFp64 const & p0, Point3dFp64 const & p3)
+    {
+        double const dx = p3.x() - p0.x();
+        double const dy = p3.y() - p0.y();
+        // (dy, -dx) is the chord turned a quarter clockwise, BOW of its length.
+        double const nx = BOW * dy;
+        double const ny = -BOW * dx;
+        return {p0,
+                Point3dFp64(p0.x() + dx / 3.0 + nx, p0.y() + dy / 3.0 + ny),
+                Point3dFp64(p0.x() + 2.0 * dx / 3.0 + nx, p0.y() + 2.0 * dy / 3.0 + ny),
+                p3};
+    }
+
+}; /* end class CurveTool */
 
 /// The tool registry. The first entry is the default tool a fresh canvas
 /// starts with. Add a new shape by writing a `DrawToolBase` subclass above
@@ -305,6 +369,8 @@ ToolEntry const TOOL_TABLE[] = {
      { return std::make_unique<EllipseTool>(); }},
     {CircleTool::NAME, []() -> std::unique_ptr<DrawToolBase>
      { return std::make_unique<CircleTool>(); }},
+    {CurveTool::NAME, []() -> std::unique_ptr<DrawToolBase>
+     { return std::make_unique<CurveTool>(); }},
 };
 
 } /* end namespace */

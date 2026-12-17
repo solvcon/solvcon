@@ -14,8 +14,10 @@
 
 #include <solvcon/pilot/theme/theme_qt.hpp>
 
+#include <QBrush>
 #include <QColor>
 #include <QFontMetricsF>
+#include <QLineF>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
@@ -609,6 +611,60 @@ QPointF RWorldRenderer2d::map(double world_x, double world_y) const
     return m_view.screen_from_world(Point3dFp64(world_x, world_y)).asQPointF();
 }
 
+QPainterPath RWorldRenderer2d::shape_path(int32_t shape_id) const
+{
+    // Chain the pieces that meet end to start into one subpath, so a closed
+    // outline fills as one region; a gap starts a new subpath.
+    QPainterPath path;
+    QPointF last;
+    auto move_or_join = [&](QPointF const & p0)
+    {
+        if (path.elementCount() == 0 || QLineF(last, p0).length() > 1.0e-6)
+        {
+            path.moveTo(p0);
+        }
+    };
+    for (size_t i = 0; i < m_world->shape_segment_count(shape_id); ++i)
+    {
+        auto const s = m_world->shape_segment(shape_id, static_cast<uint32_t>(i));
+        move_or_join(map(s.x0(), s.y0()));
+        last = map(s.x1(), s.y1());
+        path.lineTo(last);
+    }
+    for (size_t i = 0; i < m_world->shape_curve_count(shape_id); ++i)
+    {
+        auto const c = m_world->shape_curve(shape_id, static_cast<uint32_t>(i));
+        move_or_join(map(c.x0(), c.y0()));
+        last = map(c.x3(), c.y3());
+        path.cubicTo(map(c.x1(), c.y1()), map(c.x2(), c.y2()), last);
+    }
+    return path;
+}
+
+void RWorldRenderer2d::paint_shape(QPainter & painter, int32_t shape_id) const
+{
+    ShapeStyle const & style = m_world->shape_style(shape_id);
+    auto const rgba = [](uint32_t v)
+    {
+        return QColor(static_cast<int>((v >> 24) & 0xFFU), static_cast<int>((v >> 16) & 0xFFU), static_cast<int>((v >> 8) & 0xFFU), static_cast<int>(v & 0xFFU));
+    };
+    QPen pen(style.stroke_color() != 0 ? rgba(style.stroke_color()) : qcolor(m_palette.geometry));
+    pen.setCosmetic(true);
+    pen.setWidthF(style.stroke_width() > 0.0F ? style.stroke_width() : GEOMETRY_LINE_WIDTH_PX);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    switch (style.stroke_style())
+    {
+    case StrokeStyle::SOLID: pen.setStyle(Qt::SolidLine); break;
+    case StrokeStyle::DASH: pen.setStyle(Qt::DashLine); break;
+    case StrokeStyle::DOT: pen.setStyle(Qt::DotLine); break;
+    }
+    painter.setPen(pen);
+    painter.setBrush(style.has_fill() ? QBrush(rgba(style.fill_color())) : QBrush(Qt::NoBrush));
+    painter.drawPath(shape_path(shape_id));
+    painter.setBrush(Qt::NoBrush);
+}
+
 void RWorldRenderer2d::paint(QPainter & painter) const
 {
     if (!m_world)
@@ -616,22 +672,19 @@ void RWorldRenderer2d::paint(QPainter & painter) const
         return;
     }
 
-    // Segments and flattened curves share one cosmetic stroke pen.
+    // Bare segments and curves, owned by no shape, keep the theme stroke.
     QPen geom_pen(qcolor(m_palette.geometry));
     geom_pen.setCosmetic(true);
     geom_pen.setWidthF(GEOMETRY_LINE_WIDTH_PX);
     painter.setPen(geom_pen);
-
-    // 1D straight segments
-    std::shared_ptr<SegmentPadFp64> segments = m_world->collect_live_segments();
+    painter.setBrush(Qt::NoBrush);
+    std::shared_ptr<SegmentPadFp64> segments = m_world->collect_bare_segments();
     for (size_t i = 0; i < segments->size(); ++i)
     {
         painter.drawLine(m_view.screen_from_world(segments->p0(i)).asQPointF(),
                          m_view.screen_from_world(segments->p1(i)).asQPointF());
     }
-
-    // Cubic Beziers; QPainterPath flattens them adaptively, so no sampling.
-    std::shared_ptr<CurvePadFp64> curves = m_world->collect_live_curves();
+    std::shared_ptr<CurvePadFp64> curves = m_world->collect_bare_curves();
     if (curves->size() > 0)
     {
         QPainterPath path;
@@ -643,8 +696,14 @@ void RWorldRenderer2d::paint(QPainter & painter) const
                          m_view.screen_from_world(c.p2()).asQPointF(),
                          m_view.screen_from_world(c.p3()).asQPointF());
         }
-        painter.setBrush(Qt::NoBrush); // stroke the outline only, never fill
         painter.drawPath(path);
+    }
+
+    // Shapes from the bottom of the stack up, so a filled shape covers the
+    // ones under it, as a sheet of paper laid on top would.
+    for (int32_t const id : m_world->draw_order())
+    {
+        paint_shape(painter, id);
     }
 
     // 0D standalone points as dots with a fixed pixel size at any zoom.

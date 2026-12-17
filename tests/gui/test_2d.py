@@ -45,6 +45,8 @@ def _send_mouse(widget, kind, x, y, modifiers=None):
                   QtCore.Qt.LeftButton, QtCore.Qt.LeftButton),
         'move': (QtCore.QEvent.Type.MouseMove,
                  QtCore.Qt.NoButton, QtCore.Qt.LeftButton),
+        'hover': (QtCore.QEvent.Type.MouseMove,
+                  QtCore.Qt.NoButton, QtCore.Qt.NoButton),
         'release': (QtCore.QEvent.Type.MouseButtonRelease,
                     QtCore.Qt.LeftButton, QtCore.Qt.NoButton),
         'dblclick': (QtCore.QEvent.Type.MouseButtonDblClick,
@@ -60,12 +62,14 @@ def _send_mouse(widget, kind, x, y, modifiers=None):
     QtWidgets.QApplication.sendEvent(widget, event)
 
 
-def _send_key(widget, key):
-    """Post a synthetic key press of ``key`` to ``widget``.
+def _send_key(widget, key, modifiers=None):
+    """Post a synthetic key press of ``key`` to ``widget``, with keyboard
+    ``modifiers`` held (none by default).
     """
     from PySide6 import QtCore, QtGui, QtWidgets
-    event = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key,
-                            QtCore.Qt.NoModifier)
+    if modifiers is None:
+        modifiers = QtCore.Qt.NoModifier
+    event = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key, modifiers)
     QtWidgets.QApplication.sendEvent(widget, event)
 
 
@@ -148,6 +152,193 @@ class R2DWidgetSelectToolTC(unittest.TestCase):
         self.widget.setDrawTool("circle")
         self.assertEqual(self.widget.selectedShape, -1)
 
+    # The rectangle's box on screen spans x 60 to 140 and y 80 to 120.
+    OUTSIDE_CORNERS = ((52, 72), (148, 72), (148, 128), (52, 128))
+
+    def test_hovering_just_outside_a_corner_shows_the_rotate_cursor(self):
+        from PySide6 import QtCore
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        for x, y in self.OUTSIDE_CORNERS:
+            _send_mouse(self.target, 'hover', x, y)
+            self.assertEqual(self.target.cursor().shape(),
+                             QtCore.Qt.BitmapCursor, (x, y))
+        # Inside the box a press moves the shape, and far off it pans, so
+        # neither shows the rotate cursor: the canvas sets no cursor of its
+        # own and the one it inherits shows.
+        for x, y in ((130, 110), (200, 200)):
+            _send_mouse(self.target, 'hover', x, y)
+            self.assertFalse(
+                self.target.testAttribute(QtCore.Qt.WA_SetCursor), (x, y))
+
+    def test_a_drag_from_outside_any_corner_rotates_as_one_step(self):
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        before = [(c.x, c.y) for c in self.world.shape_obb(self.sid).corners()]
+        x, y = self.OUTSIDE_CORNERS[2]
+        _send_mouse(self.target, 'press', x, y)
+        _send_mouse(self.target, 'move', 100, 135)
+        _send_mouse(self.target, 'move', 60, 130)
+        _send_mouse(self.target, 'release', 60, 130)
+        # A rotation keeps the center and turns the box, where a move would
+        # have shifted every corner the same way.
+        obb = self.world.shape_obb(self.sid)
+        self.assertAlmostEqual(obb.center.x, 0.0)
+        self.assertAlmostEqual(obb.center.y, 0.0)
+        self.assertNotAlmostEqual(obb.corners()[0].x, before[0][0])
+        self.world.undo()
+        after = self.world.shape_obb(self.sid).corners()
+        for corner, (bx, by) in zip(after, before):
+            self.assertAlmostEqual(corner.x, bx)
+            self.assertAlmostEqual(corner.y, by)
+
+    CORNERS = ((60, 80), (140, 80), (140, 120), (60, 120))
+
+    def _box(self):
+        return [(round(c.x, 9), round(c.y, 9))
+                for c in self.world.shape_obb(self.sid).corners()]
+
+    def test_a_corner_shows_a_scale_cursor_unlike_the_rotate_one(self):
+        from PySide6 import QtCore
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        _send_mouse(self.target, 'hover', *self.OUTSIDE_CORNERS[2])
+        rotate = self.target.cursor().pixmap().toImage()
+        for x, y in self.CORNERS:
+            _send_mouse(self.target, 'hover', x, y)
+            cursor = self.target.cursor()
+            self.assertEqual(cursor.shape(), QtCore.Qt.BitmapCursor, (x, y))
+            self.assertNotEqual(cursor.pixmap().toImage(), rotate, (x, y))
+
+    def test_a_corner_drag_scales_about_the_opposite_corner(self):
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        before = self._box()
+        # Drag the bottom-right corner 20 px right and 20 px down: one world
+        # unit each way at zoom 20, so the 4 x 2 box grows to 5 x 3.
+        _send_mouse(self.target, 'press', 140, 120)
+        _send_mouse(self.target, 'move', 150, 130)
+        _send_mouse(self.target, 'move', 160, 140)
+        _send_mouse(self.target, 'release', 160, 140)
+        self.assertEqual(self._box(), [(-2, 1), (3, 1), (3, -2), (-2, -2)])
+        self.world.undo()
+        for (x, y), (bx, by) in zip(self._box(), before):
+            self.assertAlmostEqual(x, bx)
+            self.assertAlmostEqual(y, by)
+
+    def test_a_shift_corner_drag_keeps_the_proportions(self):
+        from PySide6 import QtCore
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        shift = QtCore.Qt.ShiftModifier
+        _send_mouse(self.target, 'press', 140, 120)
+        _send_mouse(self.target, 'move', 180, 125, shift)
+        _send_mouse(self.target, 'release', 180, 125, shift)
+        obb = self.world.shape_obb(self.sid)
+        # The wider pull, 6 of 4 units, sets both sides.
+        self.assertAlmostEqual(obb.width, 6.0)
+        self.assertAlmostEqual(obb.height, 3.0)
+
+    def test_a_corner_drag_past_the_pivot_stops_short_of_it(self):
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        _send_mouse(self.target, 'press', 140, 120)
+        _send_mouse(self.target, 'move', 20, 40)
+        _send_mouse(self.target, 'release', 20, 40)
+        obb = self.world.shape_obb(self.sid)
+        self.assertGreater(obb.width, 0.0)
+        self.assertGreater(obb.height, 0.0)
+        self.assertEqual(self._box()[0], (-2, 1))
+
+    def test_drawing_a_shape_hands_it_to_the_select_tool(self):
+        # The menu and toolbox read the manager's tool, so it follows too.
+        self.mgr.setDrawTool("rectangle")
+        _send_mouse(self.target, 'press', 150, 130)
+        _send_mouse(self.target, 'move', 190, 160)
+        _send_mouse(self.target, 'release', 190, 160)
+        self.assertEqual(self.widget.drawTool, "select")
+        self.assertEqual(self.mgr.drawTool, "select")
+        self.assertEqual(self.widget.selectedShape, self.world.nshape - 1)
+
+    def test_a_click_that_draws_nothing_keeps_the_draw_tool(self):
+        self.mgr.setDrawTool("rectangle")
+        _send_mouse(self.target, 'press', 150, 130)
+        _send_mouse(self.target, 'release', 150, 130)
+        self.assertEqual(self.widget.drawTool, "rectangle")
+        self.assertEqual(self.world.nshape, 1)
+
+    def _center(self):
+        c = self.world.shape_obb(self.sid).center
+        return round(c.x, 9), round(c.y, 9)
+
+    def test_arrow_keys_nudge_the_selection_a_step_at_a_time(self):
+        from PySide6 import QtCore
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        # One screen pixel is 0.05 at zoom 20, and Shift steps ten of them.
+        # Up is up on screen, which is +y in the world.
+        _send_key(self.target, QtCore.Qt.Key_Right)
+        self.assertEqual(self._center(), (0.05, 0))
+        _send_key(self.target, QtCore.Qt.Key_Up, QtCore.Qt.ShiftModifier)
+        self.assertEqual(self._center(), (0.05, 0.5))
+        _send_key(self.target, QtCore.Qt.Key_Left)
+        _send_key(self.target, QtCore.Qt.Key_Down)
+        self.assertEqual(self._center(), (0, 0.45))
+        # Each press is an undo step of its own.
+        self.world.undo()
+        self.assertEqual(self._center(), (0.0, 0.5))
+
+    def test_arrow_keys_move_nothing_without_a_selection(self):
+        from PySide6 import QtCore
+        _send_key(self.target, QtCore.Qt.Key_Right)
+        self.assertEqual(self._center(), (0, 0))
+        # No step was recorded: the next undo takes the shape's creation back.
+        self.world.undo()
+        self.assertFalse(self.world.shape_is_live(self.sid))
+
+    def test_duplicate_selects_a_copy_down_and_right(self):
+        _send_mouse(self.target, 'press', 100, 100)
+        _send_mouse(self.target, 'release', 100, 100)
+        self.mgr.menu_model.action("edit.duplicate").trigger()
+        copy = self.widget.selectedShape
+        self.assertNotEqual(copy, self.sid)
+        self.assertEqual(self.world.nshape, 2)
+        # Ten screen pixels are 0.5 at zoom 20; down on screen is -y.
+        c = self.world.shape_obb(copy).center
+        self.assertEqual((round(c.x, 9), round(c.y, 9)), (0.5, -0.5))
+        self.assertEqual(self._center(), (0, 0))
+        self.world.undo()
+        self.assertFalse(self.world.shape_is_live(copy))
+
+    def test_duplicate_copies_nothing_without_a_selection(self):
+        self.mgr.menu_model.action("edit.duplicate").trigger()
+        self.assertEqual(self.world.nshape, 1)
+        self.assertEqual(self.widget.duplicateSelection(), -1)
+
+    def test_a_selected_line_shows_its_own_stroke(self):
+        # A line's box is flat, so its outline would lie on the line and
+        # paint the selection color over the stroke.
+        line = self.world.add_line(-2, -2, 2, -2)
+        style = self.world.shape_style(line)
+        style.stroke_color = 0xFF0000FF
+        self.world.set_shape_style(line, style)
+        _send_mouse(self.target, 'press', 100, 140)
+        _send_mouse(self.target, 'release', 100, 140)
+        self.assertEqual(self.widget.selectedShape, line)
+        image = self.target.grab().toImage()
+        dpr = image.devicePixelRatio()
+        for x in (75, 90, 110, 125):
+            got = image.pixelColor(round(x * dpr), round(140 * dpr))
+            # Antialiasing softens the red a little, never into the blue.
+            self.assertGreater(got.red(), 200, x)
+            self.assertLess(got.blue(), 100, x)
+
+    def test_a_draw_tool_shows_no_rotate_cursor(self):
+        from PySide6 import QtCore
+        self.widget.setDrawTool("circle")
+        _send_mouse(self.target, 'hover', *self.OUTSIDE_CORNERS[0])
+        self.assertEqual(self.target.cursor().shape(), QtCore.Qt.CrossCursor)
+
 
 class NodeEditTB:
     """Set up a path and a rectangle for the node-edit tests."""
@@ -210,20 +401,23 @@ class NodeEditTB:
 
 @testing.requires_live_window
 class R2DWidgetNodeEditTC(NodeEditTB, unittest.TestCase):
-    """Enter and leave node-edit mode on a path, and see its handles."""
+    """Enter and leave node-edit mode on a shape, and see its handles."""
 
-    def test_double_click_enters_only_on_a_path(self):
-        self._double_click(*self.ON_RECT)
-        self.assertEqual(self.widget.editingShape, -1)
+    def test_double_click_enters_on_a_path_or_a_basic_shape(self):
         self._double_click(*self.ON_PATH)
         self.assertEqual(self.widget.editingShape, self.path)
         self.assertEqual(self.widget.selectedShape, self.path)
+        self._double_click(*self.ON_RECT)
+        self.assertEqual(self.widget.editingShape, self.rect)
+        self.assertEqual(self.widget.selectedShape, self.rect)
 
-    def test_enter_key_enters_only_on_a_selected_path(self):
+    def test_enter_key_enters_only_on_a_selected_shape(self):
         from PySide6 import QtCore
-        self._click(*self.ON_RECT)
         _send_key(self.target, QtCore.Qt.Key_Return)
         self.assertEqual(self.widget.editingShape, -1)
+        self._click(*self.ON_RECT)
+        _send_key(self.target, QtCore.Qt.Key_Return)
+        self.assertEqual(self.widget.editingShape, self.rect)
         self._click(*self.ON_PATH)
         _send_key(self.target, QtCore.Qt.Key_Return)
         self.assertEqual(self.widget.editingShape, self.path)
@@ -259,7 +453,8 @@ class R2DWidgetNodeEditTC(NodeEditTB, unittest.TestCase):
         self.assertAlmostEqual(self.world.segment(0).x0, x0)
         self.assertEqual(self.widget.editingShape, self.path)
 
-    def test_only_a_live_path_can_enter(self):
+    def test_only_a_live_shape_can_enter(self):
+        self.world.remove_shape(self.rect)
         self.widget.editingShape = self.rect
         self.assertEqual(self.widget.editingShape, -1)
         self.widget.setDrawTool("circle")
@@ -384,6 +579,19 @@ class R2DWidgetNodeMoveTC(NodeEditTB, unittest.TestCase):
         self.assertEqual(curve, [(3, 1), (3, 3), (0, 3), (0, 0)])
         self.assertEqual(self._nodes(), [[3, 1]])
         self.assertEqual(self.widget.editingShape, self.path)
+
+    def test_dragging_a_rectangle_corner_makes_it_a_polygon(self):
+        # The corner (8, 1) of the rectangle, and one unit right of it.
+        self.widget.editingShape = self.rect
+        self._drag((260, 80), (280, 80))
+        self.assertEqual(self.world.shape_type_of(self.rect), "polygon")
+        corners = [list(v) for v in
+                   self.world.shape_rings(self.rect)[0]["vertices"]]
+        self.assertEqual(corners, [[6, 0], [8, 0], [9, 1], [6, 1]])
+        self.assertEqual(self.widget.editingShape, self.rect)
+
+        self.world.undo()
+        self.assertEqual(self.world.shape_type_of(self.rect), "rectangle")
 
     def test_dragging_a_handle_moves_only_it(self):
         self._drag(self.HANDLE, (140, 20))
@@ -572,7 +780,7 @@ class PainterToolboxTC(unittest.TestCase):
         # The shape tools, paired with the shape type each one commits.
         shapes = [("line", "line"), ("triangle", "triangle"),
                   ("rectangle", "rectangle"), ("ellipse", "ellipse"),
-                  ("circle", "circle")]
+                  ("circle", "circle"), ("curve", "bezier")]
         for index, (tool, shape) in enumerate(shapes):
             self.mgr.setDrawTool(tool)
             _send_mouse(target, 'press', 40, 40)
