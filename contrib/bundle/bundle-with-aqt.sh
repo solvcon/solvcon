@@ -52,7 +52,7 @@ Usage:
 Subcommands:
   check    Check macOS bundle release dependencies. Does not build or install.
   bundle   Check dependencies, then build/package with aqt dependencies.
-  verify   Verify a generated release DMG artifact.
+  verify   Verify a generated release DMG artifact (requires ScanCode).
   all      Run check, bundle, and verify.
 EOF
 }
@@ -241,13 +241,24 @@ check_self_contained() {
 }
 
 verify_app_structure() {
-    local app="$1" bin
+    local app="$1" bin legal="$1/Contents/Resources/third-party" name
     [[ -d "$app" ]] || fail "app not found: $app"
     [[ -f "$app/Contents/Info.plist" ]] || fail "Info.plist not found"
     bin="$app/Contents/MacOS/$(basename "$app" .app)"
     [[ -x "$bin" ]] || fail "main binary not executable: $bin"
     [[ -d "$app/Contents/Frameworks" ]] || fail "Contents/Frameworks not found"
     [[ -d "$app/Contents/Resources" ]] || fail "Contents/Resources not found"
+    # ScanCode cannot detect required materials that are absent from the app.
+    for name in COPYING REDISTRIBUTION.md \
+        notices/qtbase/LICENSES/LGPL-3.0-only.txt \
+        notices/qtbase/LICENSES/GPL-3.0-only.txt \
+        notices/pyside-setup/LICENSES/LGPL-3.0-only.txt \
+        notices/python-build-standalone/python/licenses/LICENSE.cpython.txt \
+        notices/tk-license.terms notices/itcl-license.terms notices/thread-license.terms \
+        notices/pybind11-LICENSE \
+        sources/qtbase.tar.xz sources/qtsvg.tar.xz sources/pyside-setup.tar.xz; do
+        [[ -s "$legal/$name" ]] || { fail "missing license material: $name"; return 1; }
+    done
     file "$bin"
 }
 
@@ -316,6 +327,7 @@ cleanup_verify() {
 verify_dmg() {
     local dmg="$1" mnt tmp trace marker app bin copied_app
     require_macos
+    command -v scancode >/dev/null || fail "ScanCode is required for bundle verification"
     [[ -f "$dmg" ]] || fail "release artifact not found: $dmg"
 
     note "Release artifact"
@@ -366,6 +378,27 @@ verify_dmg() {
 
     note "Smoke launch from mounted DMG"
     smoke_launch_verify "$bin" "$trace"
+
+    note "Scanning third-party licenses"
+    local reports="$BUNDLE_REPO_ROOT/build/license-reports"
+    mkdir -p "$reports"
+    rm -f "$reports/scancode.html"
+    # Scanning Qt's source SBOM as plain text causes ScanCode to time out,
+    # so we ignore it during the scan.
+    scancode --license --copyright --package --info --timeout 600 \
+        --ignore '*/sbom/qtbase-*.source.spdx' \
+        --html "$reports/scancode.html" \
+        "$app" 2>"$reports/scancode.log" || {
+        if grep -q '^Scanning done\.' "$reports/scancode.log"; then
+            sed -n '/^Scanning done\./,$p' "$reports/scancode.log" >&2
+        else
+            tail -n 40 "$reports/scancode.log" >&2
+        fi
+        fail "ScanCode failed; see $reports/scancode.log"
+        return 1
+    }
+    sed -n '/^Scanning done\./,$p' "$reports/scancode.log"
+    ok "Third-party license scan completed"
 
     note "Release artifact verification passed"
 }
@@ -975,6 +1008,13 @@ note "Thinning universal Mach-O files to arm64"
 thin_bundle_arm64
 note "Updating Info.plist"
 update_info_plist
+note "Installing third-party license materials before signing"
+[[ -d "$TOOLS_PREFIX/legal" ]] || fail "license materials missing under $TOOLS_PREFIX/legal"
+mkdir -p "$APP/Contents/Resources/third-party"
+rsync -a "$TOOLS_PREFIX/legal/" "$APP/Contents/Resources/third-party/"
+cp "$BUNDLE_REPO_ROOT/COPYING" "$APP/Contents/Resources/third-party/COPYING"
+cp "$SCRIPT_DIR/REDISTRIBUTION.md" "$APP/Contents/Resources/third-party/REDISTRIBUTION.md"
+verify_app_structure "$APP"
 echo "    [Step 6 (Vendor prefix deps): $((SECONDS - T_STEP))s]"
 
 # ---------------------------------------------------------------------------
