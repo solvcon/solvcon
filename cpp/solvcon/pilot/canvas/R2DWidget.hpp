@@ -184,10 +184,26 @@ private:
     void centerViewOnOrigin();
 
     /**
-     * Paint the active tool's rubber-band preview while a drag is in progress;
-     * a no-op for the select tool or when no drag is underway.
+     * Paint the active tool's rubber-band preview while a drag is in progress,
+     * or the placed points and the curve through them to the cursor point; a
+     * no-op for the select tool or when nothing is being drawn.
      */
     void paintDrawPreview(QPainter & painter) const;
+
+    /// Set the first point of a gesture at the screen position `pos`; the cursor point starts there too.
+    void setFirstDrawPoint(QPointF const & pos);
+
+    /// Set the gesture's cursor point to the screen position `pos`.
+    void setDrawCursorPoint(QPointF const & pos);
+
+    /// Place a point of a point-collecting tool at the screen position `pos`.
+    void addDrawPoint(QPointF const & pos);
+
+    /// Commit the placed points as the tool's shape; fewer than two keep waiting.
+    void commitDrawPoints();
+
+    /// Drop the placed points without committing them.
+    void clearDrawPoints();
 
     /**
      * Paint the selection box and rotate handle for the active selection; a
@@ -305,8 +321,14 @@ private:
 
     std::unique_ptr<DrawToolBase> m_tool; ///< Active tool, shared by every 2D canvas.
     bool m_drawing = false; ///< Whether a shape drag is in progress.
-    Point3dFp64 m_draw_start{0.0, 0.0}; ///< Press anchor, world coordinates.
-    Point3dFp64 m_draw_current{0.0, 0.0}; ///< Live pointer, world coordinates.
+    /**
+     * Points of the gesture in progress, in world coordinates; empty when no
+     * gesture runs. The last point is the cursor point, which follows the
+     * pointer: a drag holds its press point and the cursor point, and a
+     * point-collecting tool its placed points and the cursor point. The tool
+     * reads the pad by reference, so a repaint copies no points.
+     */
+    std::shared_ptr<PointPadFp64> m_draw_points = PointPadFp64::construct(/*ndim*/ 2);
 
     int32_t m_selected = -1; ///< Select-tool selected shape id, or -1.
     int32_t m_editing = -1; ///< Path shown in node-edit mode, or -1.

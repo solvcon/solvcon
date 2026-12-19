@@ -204,7 +204,8 @@ class R2DWidgetWorldTC(unittest.TestCase):
         from solvcon.pilot import _pilot_core
         # The Painter toolbox exposes one button per registered shape tool.
         self.assertLessEqual(
-            {"select", "line", "triangle", "rectangle", "ellipse", "circle"},
+            {"select", "line", "triangle", "rectangle", "ellipse", "circle",
+             "curve"},
             set(_pilot_core.draw_tool_names()))
         for tool in _pilot_core.draw_tool_names():
             self.widget.setDrawTool(tool)

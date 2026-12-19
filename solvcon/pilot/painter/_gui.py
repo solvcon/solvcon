@@ -387,6 +387,7 @@ class Painter(base.PilotFeature):
         "rectangle": "Rectangle",
         "ellipse": "Ellipse",
         "circle": "Circle",
+        "curve": "Curve",
     }
 
     # Button text for a tool whose menu label overflows the 64px selector.

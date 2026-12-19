@@ -551,6 +551,21 @@ public:
     void append(SimpleArray<T> const & x, SimpleArray<T> const & y);
     void append(SimpleArray<T> const & x, SimpleArray<T> const & y, SimpleArray<T> const & z);
 
+    /// Remove the last point. @throw std::out_of_range if the pad is empty.
+    void pop_back()
+    {
+        if (size() == 0)
+        {
+            throw std::out_of_range("PointPad::pop_back: pad is empty");
+        }
+        m_x.pop_back();
+        m_y.pop_back();
+        if (m_ndim == 3)
+        {
+            m_z.pop_back();
+        }
+    }
+
     // Do not implement setter of m_ndim. It should not be changed after construction.
     uint8_t ndim() const { return m_ndim; }
 
