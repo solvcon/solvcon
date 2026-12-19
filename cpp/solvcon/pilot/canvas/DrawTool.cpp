@@ -6,11 +6,13 @@
 #include <solvcon/pilot/canvas/DrawTool.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
 #include <QColor>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPen>
 #include <QPointF>
 #include <QPolygonF>
@@ -19,6 +21,14 @@
 namespace solvcon
 {
 
+/**
+ * Set the shared preview pen, then defer to `paint_outline`.
+ *
+ * The points are in world coordinates. The last one is the cursor point,
+ * which follows the cursor position, so a drag tool gets its press point and
+ * the cursor point, and a point-collecting tool gets its placed points and
+ * the cursor point.
+ */
 void DrawToolBase::paint_preview(
     QPainter & painter,
     ViewTransform2dFp64 const & view,
@@ -283,6 +293,84 @@ protected:
 
 }; /* end class EllipseTool */
 
+/**
+ * A smooth curve through points placed one click at a time and finished with
+ * Enter. Each pair of neighboring points is joined by one cubic Bezier, and
+ * the whole chain is committed as a single PATH shape.
+ */
+class CurveTool : public DrawToolBase
+{
+
+public:
+
+    static constexpr char const * NAME = "curve";
+
+    std::string name() const override { return NAME; }
+
+    bool can_draw_shape() const override { return true; }
+
+    bool collects_points() const override { return true; }
+
+    void commit(WorldFp64 & world, PointPadFp64 const & points) const override
+    {
+        if (points.size() < 2)
+        {
+            throw std::invalid_argument("CurveTool::commit: need at least two points");
+        }
+        world.add_path(*SegmentPadFp64::construct(/*ndim*/ 2), *make_curves(points));
+    }
+
+protected:
+
+    void paint_outline(QPainter & painter,
+                       ViewTransform2dFp64 const & view,
+                       PointPadFp64 const & points) const override
+    {
+        if (points.size() < 2)
+        {
+            throw std::invalid_argument("CurveTool::paint_outline: need at least two points");
+        }
+        std::shared_ptr<CurvePadFp64> const curves = make_curves(points);
+        QPainterPath path(view.screen_from_world(curves->p0(0)).asQPointF());
+        for (size_t i = 0; i < curves->size(); ++i)
+        {
+            path.cubicTo(view.screen_from_world(curves->p1(i)).asQPointF(),
+                         view.screen_from_world(curves->p2(i)).asQPointF(),
+                         view.screen_from_world(curves->p3(i)).asQPointF());
+        }
+        painter.drawPath(path);
+    }
+
+private:
+
+    /**
+     * Store the uniform Catmull-Rom spline through `points` as one chain of
+     * cubic Beziers, one per pair of neighboring points. The tangent at Pi is
+     * Ti = (Pi+1 - Pi-1) / 2, so the Bezier from Pi to Pi+1 has the inner
+     * control points Pi + Ti / 3 and Pi+1 - Ti+1 / 3. Neighboring Beziers
+     * share the tangent and join without a corner. An end point stands in for
+     * its missing neighbor, so two points give a straight curve.
+     */
+    static std::shared_ptr<CurvePadFp64> make_curves(PointPadFp64 const & points)
+    {
+        std::shared_ptr<CurvePadFp64> curves = CurvePadFp64::construct(/*ndim*/ 2);
+        size_t const last = points.size() - 1;
+        for (size_t istart = 0; istart < last; ++istart)
+        {
+            size_t const ibefore_start = istart == 0 ? 0 : istart - 1;
+            size_t const iend = istart + 1;
+            size_t const iafterend = iend == last ? last : iend + 1;
+            Point3dFp64 const p0 = points.get(istart);
+            Point3dFp64 const p3 = points.get(iend);
+            Point3dFp64 const p1(p0.x() + (p3.x() - points.x(ibefore_start)) / 6.0, p0.y() + (p3.y() - points.y(ibefore_start)) / 6.0);
+            Point3dFp64 const p2(p3.x() - (points.x(iafterend) - p0.x()) / 6.0, p3.y() - (points.y(iafterend) - p0.y()) / 6.0);
+            curves->append(p0, p1, p2, p3);
+        }
+        return curves;
+    }
+
+}; /* end class CurveTool */
+
 /// The tool registry. The first entry is the default tool a fresh canvas
 /// starts with. Add a new shape by writing a `DrawToolBase` subclass above
 /// and appending one entry here.
@@ -305,6 +393,8 @@ ToolEntry const TOOL_TABLE[] = {
      { return std::make_unique<EllipseTool>(); }},
     {CircleTool::NAME, []() -> std::unique_ptr<DrawToolBase>
      { return std::make_unique<CircleTool>(); }},
+    {CurveTool::NAME, []() -> std::unique_ptr<DrawToolBase>
+     { return std::make_unique<CurveTool>(); }},
 };
 
 } /* end namespace */

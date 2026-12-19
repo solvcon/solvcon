@@ -411,6 +411,110 @@ class R2DWidgetNodeMoveTC(NodeEditTB, unittest.TestCase):
 
 
 @testing.requires_live_window
+class R2DWidgetCurveToolTC(unittest.TestCase):
+    """Place curve points by clicking, then keep them with Enter or drop
+    them with Esc."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mgr = pilot.RManager.instance.setUp()
+
+    def setUp(self):
+        from PySide6 import QtWidgets
+        self.widget = self.mgr.add2DWidget()
+        self.world = solvcon.WorldFp64()
+        self.widget.updateWorld(self.world)
+        # One world unit is 20 pixels, with the origin at (100, 100), y up.
+        v = solvcon.ViewTransform2dFp64()
+        v.pan(100.0, 100.0)
+        v.zoom = 20.0
+        self.widget.setViewTransform(v)
+        self.widget.setDrawTool("curve")
+        self.mgr.show()
+        self.sub = self.mgr.mdiArea.subWindowList()[-1]
+        self.sub.show()
+        self.mgr.mdiArea.setActiveSubWindow(self.sub)
+        self.target = self.sub.widget()
+        QtWidgets.QApplication.processEvents()
+
+    def _click(self, x, y):
+        _send_mouse(self.target, 'press', x, y)
+        _send_mouse(self.target, 'release', x, y)
+
+    def _key(self, name):
+        from PySide6 import QtCore
+        _send_key(self.target, getattr(QtCore.Qt, name))
+
+    def test_enter_commits_one_path_through_every_point(self):
+        # The world points (0, 0), (2, 2), (4, 0), and (6, 2).
+        for x, y in ((100, 100), (140, 60), (180, 100), (220, 60)):
+            self._click(x, y)
+        self.assertEqual(self.world.nshape, 0)
+        self._key("Key_Return")
+        self.assertEqual(self.world.nshape, 1)
+        self.assertEqual(self.world.shape_type_of(0), "path")
+        self.assertEqual(self.world.nbezier, 3)
+        self.assertEqual(self.world.nsegment, 0)
+        ends = [(self.world.bezier(i)[0], self.world.bezier(i)[3])
+                for i in range(3)]
+        self.assertEqual([(p0[0], p0[1], p3[0], p3[1]) for p0, p3 in ends],
+                         [(0, 0, 2, 2), (2, 2, 4, 0), (4, 0, 6, 2)])
+
+    def test_curves_join_smoothly(self):
+        for x, y in ((100, 100), (140, 60), (180, 100)):
+            self._click(x, y)
+        self._key("Key_Return")
+        # At the shared point (2, 2) the incoming and outgoing handles lie
+        # on one line, so the path has no corner there.
+        first, second = self.world.bezier(0), self.world.bezier(1)
+        into = (first[3][0] - first[2][0], first[3][1] - first[2][1])
+        out = (second[1][0] - second[0][0], second[1][1] - second[0][1])
+        self.assertAlmostEqual(into[0] * out[1] - into[1] * out[0], 0)
+        self.assertGreater(into[0] * out[0] + into[1] * out[1], 0)
+
+    def test_enter_waits_for_a_second_point(self):
+        self._click(100, 100)
+        self._key("Key_Return")
+        self.assertEqual(self.world.nshape, 0)
+        self._click(140, 100)
+        self._key("Key_Return")
+        self.assertEqual(self.world.nshape, 1)
+        self.assertEqual(self.world.nbezier, 1)
+
+    def test_a_double_click_places_one_point(self):
+        from PySide6 import QtWidgets
+        for kind in ('press', 'release', 'dblclick', 'release'):
+            _send_mouse(self.target, kind, 140, 100)
+        QtWidgets.QApplication.processEvents()
+        self._click(180, 100)
+        self._key("Key_Return")
+        self.assertEqual(self.world.nbezier, 1)
+
+    def test_esc_drops_the_points(self):
+        self._click(100, 100)
+        self._click(140, 60)
+        self._key("Key_Escape")
+        self._key("Key_Return")
+        self.assertEqual(self.world.nshape, 0)
+
+    def test_a_tool_switch_drops_the_points(self):
+        self._click(100, 100)
+        self._click(140, 60)
+        self.widget.setDrawTool("select")
+        self.widget.setDrawTool("curve")
+        self._click(180, 100)
+        self._key("Key_Return")
+        self.assertEqual(self.world.nshape, 0)
+
+    def test_one_undo_removes_the_whole_path(self):
+        for x, y in ((100, 100), (140, 60), (180, 100)):
+            self._click(x, y)
+        self._key("Key_Return")
+        self.world.undo()
+        self.assertFalse(self.world.shape_is_live(0))
+
+
+@testing.requires_live_window
 class R2DWidgetThemeTC(unittest.TestCase):
     """The painted frame follows the theme, not just the palette the widget
     reports. Whether a canvas is themed can only be settled on the pixels.
@@ -569,7 +673,7 @@ class PainterToolboxTC(unittest.TestCase):
         self.mgr.mdiArea.setActiveSubWindow(sub)
         target = sub.widget()
         QtWidgets.QApplication.processEvents()
-        # The shape tools, paired with the shape type each one commits.
+        # The drag tools, paired with the shape type each one commits.
         shapes = [("line", "line"), ("triangle", "triangle"),
                   ("rectangle", "rectangle"), ("ellipse", "ellipse"),
                   ("circle", "circle")]
@@ -581,6 +685,17 @@ class PainterToolboxTC(unittest.TestCase):
             QtWidgets.QApplication.processEvents()
             self.assertEqual(world.nshape, index + 1)
             self.assertEqual(world.shape_type_of(index), shape)
+
+        # The curve tool takes clicked points and commits them on Enter.
+        from PySide6 import QtCore
+        self.mgr.setDrawTool("curve")
+        for x, y in ((40, 40), (80, 100), (120, 40)):
+            _send_mouse(target, 'press', x, y)
+            _send_mouse(target, 'release', x, y)
+        _send_key(target, QtCore.Qt.Key_Return)
+        QtWidgets.QApplication.processEvents()
+        self.assertEqual(world.nshape, len(shapes) + 1)
+        self.assertEqual(world.shape_type_of(len(shapes)), "path")
 
 
 if __name__ == '__main__':

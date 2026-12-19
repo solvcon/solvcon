@@ -36,6 +36,7 @@ ICONS = {
     "rectangle": '<rect x="2.8" y="4" width="10.4" height="8"/>',
     "ellipse": '<ellipse cx="8" cy="8" rx="6" ry="4.2"/>',
     "circle": '<circle cx="8" cy="8" r="5.2"/>',
+    "curve": '<path d="M2.5 5c2 7.5 9 7.5 11 0"/>',
     "text": '<path d="M3 4V2.8h10V4M8 2.8v10.4M6 13.2h4"/>',
     "grid": ('<path d="M2 2h12v12H2z"/>'
              '<path d="M2 6h12M6 2v12" opacity="0.6"/>'),

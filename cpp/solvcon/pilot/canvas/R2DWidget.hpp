@@ -184,8 +184,9 @@ private:
     void centerViewOnOrigin();
 
     /**
-     * Paint the active tool's rubber-band preview while a drag is in progress;
-     * a no-op for the select tool or when no drag is underway.
+     * Paint the active tool's rubber-band preview while a drag is in progress,
+     * or the placed points and the curve through them to the cursor point; a
+     * no-op for the select tool or when nothing is being drawn.
      */
     void paintDrawPreview(QPainter & painter) const;
 
@@ -194,6 +195,12 @@ private:
 
     /// Set the gesture's cursor point to the screen position `pos`.
     void setDrawCursorPoint(QPointF const & pos);
+
+    /// Place a point of a point-collecting tool at the screen position `pos`.
+    void addDrawPoint(QPointF const & pos);
+
+    /// Commit the placed points as the tool's shape; fewer than two keep waiting.
+    void commitDrawPoints();
 
     /// Drop the placed points without committing them.
     void clearDrawPoints();
@@ -316,8 +323,10 @@ private:
     bool m_drawing = false; ///< Whether a shape drag is in progress.
     /**
      * Points of the gesture in progress, in world coordinates; empty when no
-     * gesture runs. A drag holds its press point and the live pointer, which
-     * is always the last point.
+     * gesture runs. The last point is the cursor point, which follows the
+     * pointer: a drag holds its press point and the cursor point, and a
+     * point-collecting tool its placed points and the cursor point. The tool
+     * reads the pad by reference, so a repaint copies no points.
      */
     std::shared_ptr<PointPadFp64> m_draw_points = PointPadFp64::construct(/*ndim*/ 2);
 

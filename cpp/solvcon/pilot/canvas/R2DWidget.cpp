@@ -331,17 +331,29 @@ bool R2DWidget::saveSvg(std::string const & filename, Overlay2dOptions const & o
 
 void R2DWidget::paintDrawPreview(QPainter & painter) const
 {
-    // A gesture keeps at least the first point and the pointer.
+    // A gesture keeps at least the first point and the cursor point.
     size_t const npoint = m_draw_points->size();
     if (npoint < 2)
     {
         return;
     }
     QColor const color = qcolor(m_palette.draw_preview);
-    // Nothing to outline before the pointer leaves the only placed point.
+    // Nothing to outline before the cursor point leaves the first point.
     if (npoint > 2 || m_draw_points->get(0) != m_draw_points->get(1))
     {
         m_tool->paint_preview(painter, m_view, color, *m_draw_points);
+    }
+    if (m_tool->collects_points())
+    {
+        // A fixed-size square marks each placed point; the cursor point gets
+        // none.
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        for (size_t i = 0; i + 1 < npoint; ++i)
+        {
+            QPointF const c = m_view.screen_from_world(m_draw_points->get(i)).asQPointF();
+            painter.drawRect(QRectF(c.x() - 3.0, c.y() - 3.0, 6.0, 6.0));
+        }
     }
 }
 
@@ -358,9 +370,50 @@ void R2DWidget::setDrawCursorPoint(QPointF const & pos)
     m_draw_points->set_at(m_draw_points->size() - 1, m_view.world_from_screen(pos));
 }
 
+void R2DWidget::addDrawPoint(QPointF const & pos)
+{
+    size_t const npoint = m_draw_points->size();
+    if (npoint == 0)
+    {
+        setFirstDrawPoint(pos);
+        // Follow the pointer between clicks so the preview reaches it.
+        setMouseTracking(true);
+        update();
+        return;
+    }
+    Point3dFp64 const point = m_view.world_from_screen(pos);
+    // A click on the last placed point, such as the second click of a
+    // double-click, would add a zero-length curve.
+    if (m_view.zoom() * (point - m_draw_points->get(npoint - 2)).calc_length() < MIN_DRAW_DRAG_PX)
+    {
+        return;
+    }
+    // Keep the cursor point at the click, and append a new cursor point.
+    m_draw_points->set_at(npoint - 1, point);
+    m_draw_points->append(point);
+    update();
+}
+
+void R2DWidget::commitDrawPoints()
+{
+    // Drop the cursor point and commit the rest; fewer than two placed
+    // points keep waiting.
+    if (m_draw_points->size() < 3)
+    {
+        return;
+    }
+    m_draw_points->pop_back();
+    if (m_world)
+    {
+        m_tool->commit(*m_world, *m_draw_points);
+    }
+    clearDrawPoints();
+}
+
 void R2DWidget::clearDrawPoints()
 {
     m_draw_points = PointPadFp64::construct(/*ndim*/ 2);
+    setMouseTracking(false);
     update();
 }
 
@@ -777,6 +830,12 @@ void R2DWidget::mousePressEvent(QMouseEvent * event)
     if (event->button() == Qt::LeftButton)
     {
         QPointF const pos = event->position();
+        if (m_tool->collects_points())
+        {
+            addDrawPoint(pos);
+            event->accept();
+            return;
+        }
         if (m_tool->can_draw_shape())
         {
             // Anchor the drag in world space so it is robust to any pan or
@@ -847,7 +906,7 @@ void R2DWidget::mousePressEvent(QMouseEvent * event)
 void R2DWidget::mouseMoveEvent(QMouseEvent * event)
 {
     QPointF const pos = event->position();
-    if (m_drawing)
+    if (m_drawing || m_draw_points->size() > 0)
     {
         setDrawCursorPoint(pos);
         update();
@@ -957,6 +1016,19 @@ void R2DWidget::mouseDoubleClickEvent(QMouseEvent * event)
 void R2DWidget::keyPressEvent(QKeyEvent * event)
 {
     int const key = event->key();
+    bool const collecting = m_tool->collects_points() && m_draw_points->size() > 0;
+    if ((key == Qt::Key_Return || key == Qt::Key_Enter) && collecting)
+    {
+        commitDrawPoints();
+        event->accept();
+        return;
+    }
+    if (key == Qt::Key_Escape && collecting)
+    {
+        clearDrawPoints();
+        event->accept();
+        return;
+    }
     if ((key == Qt::Key_Return || key == Qt::Key_Enter) && !m_tool->can_draw_shape() && isEditable(m_selected))
     {
         setEditingShape(m_selected);
