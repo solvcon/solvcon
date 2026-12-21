@@ -993,6 +993,13 @@ void R2DWidget::mouseReleaseEvent(QMouseEvent * event)
 
 void R2DWidget::mouseDoubleClickEvent(QMouseEvent * event)
 {
+    // The first click of the double-click already placed the last point.
+    if (event->button() == Qt::LeftButton && m_tool->collects_points())
+    {
+        commitDrawPoints();
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton && !m_tool->can_draw_shape())
     {
         int32_t const hit = pickShapeAt(event->position());

@@ -412,8 +412,8 @@ class R2DWidgetNodeMoveTC(NodeEditTB, unittest.TestCase):
 
 @testing.requires_live_window
 class R2DWidgetCurveToolTC(unittest.TestCase):
-    """Place curve points by clicking, then keep them with Enter or drop
-    them with Esc."""
+    """Place curve points by clicking, then keep them with a double-click
+    or Enter, or drop them with Esc."""
 
     @classmethod
     def setUpClass(cls):
@@ -444,6 +444,10 @@ class R2DWidgetCurveToolTC(unittest.TestCase):
     def _key(self, name):
         from PySide6 import QtCore
         _send_key(self.target, getattr(QtCore.Qt, name))
+
+    def _double_click(self, x, y):
+        for kind in ('press', 'release', 'dblclick', 'release'):
+            _send_mouse(self.target, kind, x, y)
 
     def test_enter_commits_one_path_through_every_point(self):
         # The world points (0, 0), (2, 2), (4, 0), and (6, 2).
@@ -481,11 +485,23 @@ class R2DWidgetCurveToolTC(unittest.TestCase):
         self.assertEqual(self.world.nshape, 1)
         self.assertEqual(self.world.nbezier, 1)
 
-    def test_a_double_click_places_one_point(self):
-        from PySide6 import QtWidgets
-        for kind in ('press', 'release', 'dblclick', 'release'):
-            _send_mouse(self.target, kind, 140, 100)
-        QtWidgets.QApplication.processEvents()
+    def test_a_double_click_commits_at_its_point(self):
+        self._click(100, 100)
+        self._click(140, 60)
+        self._double_click(180, 100)
+        self.assertEqual(self.world.nshape, 1)
+        self.assertEqual(self.world.nbezier, 2)
+        end = self.world.bezier(1)[3]
+        self.assertEqual((end[0], end[1]), (4, 0))
+
+        # The double-click ends the gesture, so a later click starts anew.
+        self._click(220, 60)
+        self._key("Key_Return")
+        self.assertEqual(self.world.nshape, 1)
+
+    def test_a_double_click_waits_for_a_second_point(self):
+        self._double_click(140, 100)
+        self.assertEqual(self.world.nshape, 0)
         self._click(180, 100)
         self._key("Key_Return")
         self.assertEqual(self.world.nbezier, 1)

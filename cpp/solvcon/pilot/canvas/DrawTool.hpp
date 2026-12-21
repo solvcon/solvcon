@@ -47,7 +47,8 @@ public:
 
     /**
      * Whether the tool builds its shape from points placed one click at a
-     * time and finished with Enter, instead of from a single drag.
+     * time and finished with a double-click or Enter, instead of from a
+     * single drag.
      */
     virtual bool collects_points() const { return false; }
 

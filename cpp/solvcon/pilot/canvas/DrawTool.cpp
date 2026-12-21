@@ -295,8 +295,8 @@ protected:
 
 /**
  * A smooth curve through points placed one click at a time and finished with
- * Enter. Each pair of neighboring points is joined by one cubic Bezier, and
- * the whole chain is committed as a single PATH shape.
+ * a double-click or Enter. Each pair of neighboring points is joined by one
+ * cubic Bezier, and the whole chain is committed as a single PATH shape.
  */
 class CurveTool : public DrawToolBase
 {
