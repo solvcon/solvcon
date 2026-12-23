@@ -145,32 +145,25 @@ def build_mesh(road, step=2.0):
 
 @dataclass(frozen=True)
 class RoadMeshRange:
-    """Locate one road in the vertex and face arrays of a MapMesh.
+    """Locate one road in the nodes and faces of a StaticMesh.
 
-    Both slices include the start index and exclude the stop index.
+    The slices index ndcrd and fcnds in the same order as RoadMap.roads.
     """
 
-    #: Key in RoadMap.roads.
     serial: int
-    #: Slice of MapMesh.vertices for this road.
     vertex_slice: slice
-    #: Slice of MapMesh.quads for this road.
     face_slice: slice
 
 
-class MapMesh:
-    """Store independent road surfaces in map coordinates.
+class RoadMeshIndex:
+    """Map road serials to mesh ranges and mesh indices to road serials.
 
     Each vertex and face belongs to one road. The lookup methods raise
     IndexError for negative or out-of-bounds indices and TypeError for
     booleans and non-integers.
     """
 
-    def __init__(self, vertices, quads, ranges):
-        #: XYZ coordinates of the lane boundaries, in meters.
-        self.vertices = vertices
-        #: Four indices into the full vertex array for each quad.
-        self.quads = quads
+    def __init__(self, ranges):
         #: Road ranges in mesh order for binary search by vertex or face.
         self._ordered = tuple(ranges)
         #: Read-only mapping from road serial to RoadMeshRange.
@@ -196,7 +189,7 @@ class MapMesh:
 
 
 def build_map_mesh(roadmap, step=2.0):
-    """Build a MapMesh from the roads in a RoadMap.
+    """Return a 3D StaticMesh and its RoadMeshIndex for a RoadMap.
 
     Sample each road with build_mesh() at a spacing of step meters.
     Keep the vertices in RoadMap.roads order. Offset each quad's vertex
@@ -217,24 +210,23 @@ def build_map_mesh(roadmap, step=2.0):
         except (ValueError, NotImplementedError) as exc:
             raise type(exc)(f'Road {road.name or serial}: {exc}') from exc
         vend = nvertex + points.shape[0]
-        if vend > 2**32:
-            raise ValueError('Too many vertices for 32-bit quad indices.')
         qend = nquad + faces.shape[0]
+        if vend > 2**31 or qend >= 2**31:
+            raise ValueError('Road mesh exceeds the 32-bit index range.')
         ranges.append(RoadMeshRange(serial, slice(nvertex, vend),
                                     slice(nquad, qend)))
         meshes.append((points, faces))
         nvertex, nquad = vend, qend
 
-    if len(meshes) == 1:
-        vertices, quads = meshes[0]
-    else:
-        vertices = core.SimpleArrayFloat32((nvertex, 3))
-        quads = core.SimpleArrayUint32((nquad, 4))
-        for span, (points, faces) in zip(ranges, meshes):
-            vertices.ndarray[span.vertex_slice] = points.ndarray
-            start = span.vertex_slice.start
-            quads.ndarray[span.face_slice] = faces.ndarray + start
-    return MapMesh(vertices, quads, ranges)
+    surface = core.StaticMesh(ndim=3, nnode=nvertex, nface=nquad)
+    surface.fcnds.ndarray[:, 0] = 4
+    for span, (points, faces) in zip(ranges, meshes):
+        surface.ndcrd.ndarray[span.vertex_slice] = points.ndarray
+        surface.fcnds.ndarray[span.face_slice, 1:] = (
+            faces.ndarray + span.vertex_slice.start)
+    surface.build_interior()
+    surface.build_boundary()
+    return surface, RoadMeshIndex(ranges)
 
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:

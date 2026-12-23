@@ -6,6 +6,7 @@ from xml.etree.ElementTree import ParseError
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
+from ... import core
 from ...pilot import base
 from . import mesh, odr
 
@@ -29,7 +30,7 @@ class YamanoteApp(base.PilotFeature):
             return
         try:
             roadmap = odr.load(path)
-            surface = mesh.build_map_mesh(roadmap)
+            surface, _ = mesh.build_map_mesh(roadmap)
         except (OSError, ParseError, ValueError, NotImplementedError) as exc:
             QMessageBox.warning(self._mgr.mainWindow, "Open roads", str(exc))
             return
@@ -38,8 +39,11 @@ class YamanoteApp(base.PilotFeature):
             view.windowTitle = roadmap.roads[0].name
         else:
             view.windowTitle = roadmap.label or Path(path).stem
-        elevations = surface.vertices[:, 2]
-        view.updateScalarField(surface.vertices, elevations, surface.quads)
+        vertices = core.SimpleArrayFloat32((surface.nnode, 3))
+        quads = core.SimpleArrayUint32((surface.nface, 4))
+        vertices.ndarray[:] = surface.ndcrd.ndarray
+        quads.ndarray[:] = surface.fcnds.ndarray[:, 1:]
+        view.updateScalarField(vertices, vertices[:, 2], quads)
         view.setScalarBarTitle("Elevation (m)")
         view.showScalarBar(True)
 
