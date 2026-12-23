@@ -6,6 +6,7 @@
 #include <solvcon/mesh/StaticMesh.hpp>
 
 #include <set>
+#include <stdexcept>
 
 namespace solvcon
 {
@@ -544,12 +545,13 @@ struct FaceBuilder
 
 } /* end namespace detail */
 
-/**
- * Extract interier faces from node list of cells.  Subroutine is designed to
- * handle all types of cells.
- */
-void StaticMesh::build_faces_from_cells()
+void StaticMesh::build_faces()
 {
+    if (m_ndim == 3 && m_ncell == 0)
+    {
+        prepare_surface();
+        return;
+    }
     detail::FaceBuilder<number_base> fb(m_nnode, m_cltpn, m_clnds);
     m_nface = static_cast<uint_type>(fb.nface);
 
@@ -561,6 +563,28 @@ void StaticMesh::build_faces_from_cells()
     m_fcnml.remake(small_vector<ssize_t>{static_cast<ssize_t>(nface()), m_ndim}, 0);
     m_fcara.remake(small_vector<ssize_t>{static_cast<ssize_t>(nface())}, 0);
     std::copy(fb.clfcs.vptr(0, 0), fb.clfcs.vptr(m_ncell, 0), m_clfcs.vptr(0, 0));
+}
+
+void StaticMesh::prepare_surface()
+{
+    for (uint_type ifc = 0; ifc < nface(); ++ifc)
+    {
+        int_type const count = m_fcnds(ifc, 0);
+        if (count != 3 && count != 4)
+        {
+            throw std::invalid_argument("A surface face must have three or four nodes");
+        }
+        for (int_type i = 1; i <= count; ++i)
+        {
+            int_type const node = m_fcnds(ifc, i);
+            if (node < 0 || static_cast<uint_type>(node) >= nnode())
+            {
+                throw std::invalid_argument("Surface node index out of range");
+            }
+        }
+        m_fctpn(ifc) = count == 3 ? CellType::TRIANGLE : CellType::QUADRILATERAL;
+    }
+    m_fccls.fill(-1);
 }
 
 void StaticMesh::build_edge()
@@ -695,6 +719,10 @@ void StaticMesh::calc_metric()
                 voc += vob;
                 // NOLINTEND(readability-math-missing-parentheses)
             }
+            if (ncell() == 0 && (voc <= 0.0 || !std::isfinite(voc)))
+            {
+                throw std::invalid_argument("Degenerate surface face");
+            }
             m_fccnd(ifc, 0) /= voc;
             m_fccnd(ifc, 1) /= voc;
             m_fccnd(ifc, 2) /= voc;
@@ -758,6 +786,10 @@ void StaticMesh::calc_metric()
               + m_fcnml(ifc, 2)*m_fcnml(ifc, 2)
             );
             // NOLINTEND(readability-math-missing-parentheses)
+            if (ncell() == 0 && (m_fcara(ifc) <= 0.0 || !std::isfinite(m_fcara(ifc))))
+            {
+                throw std::invalid_argument("Degenerate surface normal");
+            }
             // normalize normal vector.
             m_fcnml(ifc, 0) /= m_fcara(ifc);
             m_fcnml(ifc, 1) /= m_fcara(ifc);
