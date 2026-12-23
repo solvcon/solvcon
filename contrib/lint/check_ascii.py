@@ -11,6 +11,7 @@ only ASCII characters and no trailing whitespace,
 as required by the project coding standards.
 """
 
+import os
 import sys
 import glob
 import argparse
@@ -58,15 +59,23 @@ def find_source_files(args):
         '**/*.py', '**/*.cpp', '**/*.hpp', '**/*.c', '**/*.h',
         '**/*.cxx', '**/*.hxx', '**/*.mm', '**/*.cu', '**/*.sh',
         '**/Makefile', '**/makefile', '**/CMakeLists.txt',
-        '.github/workflows/*.yml'
+        # glob skips dot directories, so the agent harness and the CI
+        # configuration are named explicitly.
+        '.github/**/*.yml', '.github/**/*.yaml', '.github/**/*.md',
+        '.claude/**/*.md', '.claude/**/*.json', '.claude/**/*.py',
+        '.claude/**/*.sh', '.claude/**/*.yaml', '.codex/**/*.json',
+        '.codex/**/*.toml', '.cursor/**/*.json', '.cursor/**/*.mdc',
+        '.agents/**/*.md', '.agents/**/*.yaml', 'CLAUDE.md',
     ]
+    # A personal, git-ignored file must not fail the check on a checkout.
+    exclude_files = {'.claude/settings.local.json'}
 
     exclude_dirs = [d + '/' for d in args.exclude_dirs.split(',')]
     all_files = []
     for pattern in patterns:
         files = glob.glob(pattern, recursive=True)
         for fn in files:
-            usefile = True
+            usefile = fn not in exclude_files
             for edir in exclude_dirs:
                 if fn.startswith(edir):
                     usefile = False
@@ -74,7 +83,11 @@ def find_source_files(args):
             if usefile:
                 all_files.append(fn)
 
-    return sorted(set(all_files))
+    # A link whose target is also matched is checked once, by the target.
+    found = set(all_files)
+    return sorted(fn for fn in found
+                  if os.path.relpath(os.path.realpath(fn)) == fn
+                  or os.path.relpath(os.path.realpath(fn)) not in found)
 
 
 def parse_arguments():
@@ -96,7 +109,7 @@ def parse_arguments():
     parser.add_argument(
         '--exclude-dirs',
         action='store',
-        default='build,thirdparty,tmp',
+        default='build,thirdparty,tmp,.claude/worktrees',
         help='comma-separated list for directories to be excluded'
     )
     parser.add_argument(
