@@ -12,6 +12,7 @@ __all__ = [
     'requires_pilot',
     'requires_live_window',
     'dispose_widget',
+    'SuiteIsolation',
 ]
 
 
@@ -69,5 +70,100 @@ def dispose_widget(widget):
     import shiboken6
     if shiboken6.isValid(widget):
         shiboken6.delete(widget)
+
+
+class SuiteIsolation:
+    """A pytest plugin for test suite isolation: it keeps a whole run of GUI
+    tests off the screen and out of the user's configuration.
+
+    Importing solvcon already reads the configuration, and may rewrite it, so
+    the ``conftest.py`` that registers the plugin has to name a scratch
+    directory before its first import of solvcon::
+
+        def pytest_configure(config):
+            home = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+            config.add_cleanup(home.cleanup)
+            env = pytest.MonkeyPatch()
+            config.add_cleanup(env.undo)
+            env.setenv('SOLVCON_CONFIG_HOME', home.name)
+            from solvcon import testing
+            config.pluginmanager.register(testing.SuiteIsolation(home.name))
+
+    Windows stay live but never reach the screen, unless
+    ``SOLVCON_TEST_SHOW_WINDOWS=ON`` is exported.
+
+    :param config_home: The scratch directory ``SOLVCON_CONFIG_HOME`` names.
+    """
+
+    def __init__(self, config_home):
+        show = (os.getenv('SOLVCON_TEST_SHOW_WINDOWS') or '').upper()
+        self._show_windows = show in ('1', 'ON', 'YES', 'TRUE')
+        self._config_home = config_home
+        self._hider = None
+
+    # pytest also calls this hook on a plugin registered while it runs.
+    def pytest_configure(self):
+        self._redirect_settings()
+        self._reset_theme()
+
+    # Importing the pilot test modules is what creates the application, so
+    # the end of collection is the earliest moment to hide its windows.  Every
+    # test setup tries again, for an application that first appears later.
+    def pytest_collection_finish(self):
+        self._hide_windows()
+
+    def pytest_runtest_setup(self):
+        self._hide_windows()
+
+    def _redirect_settings(self):
+        # A running pilot loaded the user's settings file before pytest
+        # started, and every save would write that file.
+        from . import core
+        core.ToggleRegistry.instance.load_user_file(
+            os.path.join(self._config_home, 'settings.json'))
+
+    def _reset_theme(self):
+        # A running pilot also read the saved theme before pytest started.
+        if _qt_application() is None:
+            return
+        from . import pilot
+        mgr = pilot.RManager.instance
+        mgr.set_theme('system')
+        mgr.set_look('curated')
+
+    def _hide_windows(self):
+        if self._hider is not None or self._show_windows:
+            return
+        app = _qt_application()
+        if app is None:
+            return
+        self._hider = _build_window_hider()
+        app.installEventFilter(self._hider)
+
+
+def _qt_application():
+    try:
+        from PySide6 import QtWidgets
+    except ImportError:
+        return None
+    return QtWidgets.QApplication.instance()
+
+
+def _build_window_hider():
+    from PySide6 import QtCore, QtWidgets
+
+    class WindowHider(QtCore.QObject):
+        # WA_DontShowOnScreen leaves a window created, laid out, and painted
+        # into its backing store, so the tests keep a live window surface.
+        # The offscreen QPA platform has none, and skips the window tests.
+        def eventFilter(self, obj, event):
+            if (QtCore.QEvent.Type.Show == event.type()
+                    and isinstance(obj, QtWidgets.QWidget)
+                    and obj.isWindow()):
+                obj.setAttribute(
+                    QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+            return False
+
+    return WindowHider()
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:
