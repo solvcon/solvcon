@@ -64,6 +64,7 @@ jobs:
             Makefile
             contrib/bundle/bundle-with-aqt.sh
             contrib/bundle/test-dmg-gui.sh
+            tests/apps/yamanote/data/
             tests/conftest.py
             tests/gui/
           sparse-checkout-cone-mode: false

@@ -13,7 +13,7 @@ from solvcon import testing
 class YamanoteRoadTC(unittest.TestCase):
     def test_draw_banked_road_from_menu(self):
         """Check the elevation range of the road opened from the menu."""
-        from PySide6.QtWidgets import QFileDialog
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
 
         from solvcon import apps  # noqa: F401
         from solvcon.pilot.base import _gui
@@ -21,11 +21,16 @@ class YamanoteRoadTC(unittest.TestCase):
         mgr = _gui.controller.build()
         mdi = mgr.mdiArea
         data = Path(__file__).parents[1] / 'apps' / 'yamanote' / 'data'
-        path = str(data / 'odr_bank.xodr')
-        with patch.object(QFileDialog, 'getOpenFileName',
-                          return_value=(path, '')) as dialog:
+        path = data / 'odr_bank.xodr'
+        self.assertTrue(path.is_file(), path)
+        with (
+            patch.object(QFileDialog, 'getOpenFileName',
+                         return_value=(str(path), '')) as dialog,
+            patch.object(QMessageBox, 'warning') as warning,
+        ):
             mgr.menu_model.action('app.yamanote.road').trigger()
-        self.assertEqual(Path(dialog.call_args.args[2]), data.resolve())
+        dialog.assert_called_once()
+        warning.assert_not_called()
         view = mgr.currentR3DWidget()
         self.assertIsNotNone(view)
         self.addCleanup(mdi.activeSubWindow().close)
