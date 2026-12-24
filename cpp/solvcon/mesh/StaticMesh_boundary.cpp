@@ -184,7 +184,10 @@ void StaticMesh::build_boundary()
 /* NOLINTNEXTLINE(readability-function-cognitive-complexity) */
 void StaticMesh::build_ghost()
 {
-
+    if (ncell() == 0)
+    {
+        return;
+    }
     auto count_ghost_tuple = count_ghost();
     m_ngstnode = static_cast<uint_type>(std::get<0>(count_ghost_tuple));
     m_ngstface = static_cast<uint_type>(std::get<1>(count_ghost_tuple));

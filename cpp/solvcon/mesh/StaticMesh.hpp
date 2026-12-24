@@ -359,9 +359,13 @@ public:
     // Helpers for interior data.
 public:
 
+    /**
+     * For a 3D surface without volume cells, supply triangles or quads in
+     * fcnds. Node order determines each face normal.
+     */
     void build_interior(bool do_metric, bool do_edge = true)
     {
-        build_faces_from_cells();
+        build_faces();
         if (do_metric)
         {
             calc_metric();
@@ -376,7 +380,8 @@ public:
 
 private:
 
-    void build_faces_from_cells();
+    void build_faces();
+    void prepare_surface();
     void calc_metric();
 
     // Helpers for boundary data (as well as ghost).

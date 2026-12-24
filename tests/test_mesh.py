@@ -62,6 +62,35 @@ class StaticMeshTC(unittest.TestCase):
         _test(solvcon.StaticMesh, ndim=2)
         _test(solvcon.StaticMesh, ndim=3)
 
+    def test_surface_without_cells(self):
+        mh = solvcon.StaticMesh(ndim=3, nnode=5, nface=2)
+        mh.ndcrd.ndarray[:] = [(0, 0, 0), (1, 0, 0), (1, 1, 1),
+                               (0, 1, 1), (2, 0, 0)]
+        mh.fcnds.ndarray[:] = [(4, 0, 1, 2, 3), (3, 1, 4, 2, -1)]
+        mh.build_interior()
+        mh.build_boundary()
+        mh.build_ghost()
+        self._check_shape(mh, 3, 5, 2, 0, 2, 0, 0, 0, 6)
+        np.testing.assert_array_equal(mh.fctpn.ndarray,
+                                      [mh.QUADRILATERAL, mh.TRIANGLE])
+        np.testing.assert_array_equal(mh.fccls.ndarray, -1)
+        np.testing.assert_array_equal(mh.bndfcs.ndarray[:, 0], [0, 1])
+        np.testing.assert_allclose(mh.fcara.ndarray ** 2, [2, 0.5])
+        np.testing.assert_allclose(mh.fcnml.ndarray * np.sqrt(2),
+                                   [[0, -1, 1], [0, -1, 1]], atol=1e-15)
+
+    def test_invalid_surface(self):
+        mh = solvcon.StaticMesh(ndim=3, nnode=3, nface=1)
+        cases = [((2, 0, 1, -1, -1), 'three or four'),
+                 ((3, 0, 1, -1, -1), 'out of range'),
+                 ((3, 0, 1, 3, -1), 'out of range'),
+                 ((3, 0, 1, 2, -1), 'Degenerate')]
+        for face, error in cases:
+            with self.subTest(face=face), self.assertRaisesRegex(
+                    ValueError, error):
+                mh.fcnds.ndarray[0] = face
+                mh.build_interior()
+
     def test_ndcrd_invalid(self):
         readonly = np.zeros((4, 2), dtype='float64')
         readonly.flags.writeable = False

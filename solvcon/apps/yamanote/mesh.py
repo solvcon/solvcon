@@ -1,11 +1,19 @@
 # Copyright (c) 2026, solvcon team <contact@solvcon.net>
 # BSD 3-Clause License, see COPYING
 
-"""Sample an ODR road surface as shared XYZ vertices and quad faces."""
+"""Build surface meshes for ODR roads.
+
+build_mesh() samples one road as XYZ vertices and quad faces.
+build_map_mesh() combines the road surfaces in a RoadMap and records
+which vertices and faces belong to each road.
+"""
 
 from bisect import bisect_right
+from dataclasses import dataclass
 import math
+import operator
 from operator import attrgetter, itemgetter
+from types import MappingProxyType
 
 from ... import core
 from . import odr
@@ -76,6 +84,10 @@ def build_mesh(road, step=2.0):
     # Check the sampling step and the lane layout used by the first row.
     if not math.isfinite(step) or step <= 0:
         raise ValueError('step must be finite and positive')
+    if not math.isfinite(road.length):
+        raise ValueError('road length must be finite')
+    if not road.sections:
+        raise ValueError('The road contains no lane sections.')
     if any(any(seg[1:]) for seg in road.lane_offset.segs):
         raise NotImplementedError('lane offset is not supported')
     lane_ids = sorted(road.sections[0].lane_records, reverse=True)
@@ -129,6 +141,92 @@ def build_mesh(road, step=2.0):
             face = row * (ncol - 1) + col
             quads[face, :] = (left, right, right + ncol, left + ncol)
     return vertices, quads
+
+
+@dataclass(frozen=True)
+class RoadMeshRange:
+    """Locate one road in the nodes and faces of a StaticMesh.
+
+    The slices index ndcrd and fcnds in the same order as RoadMap.roads.
+    """
+
+    serial: int
+    vertex_slice: slice
+    face_slice: slice
+
+
+class RoadMeshIndex:
+    """Map road serials to mesh ranges and mesh indices to road serials.
+
+    Each vertex and face belongs to one road. The lookup methods raise
+    IndexError for negative or out-of-bounds indices and TypeError for
+    booleans and non-integers.
+    """
+
+    def __init__(self, ranges):
+        #: Road ranges in mesh order for binary search by vertex or face.
+        self._ordered = tuple(ranges)
+        #: Read-only mapping from road serial to RoadMeshRange.
+        self.ranges = MappingProxyType({r.serial: r for r in self._ordered})
+
+    def _serial(self, index, stop):
+        """Find the first slice whose exclusive stop exceeds index."""
+        if isinstance(index, bool):
+            raise TypeError('expected an integer mesh index')
+        index = operator.index(index)
+        pos = bisect_right(self._ordered, index, key=stop)
+        if index < 0 or pos == len(self._ordered):
+            raise IndexError(index)
+        return self._ordered[pos].serial
+
+    def serial_for_vertex(self, vertex_index):
+        """Return the road serial for a zero-based vertex index."""
+        return self._serial(vertex_index, attrgetter('vertex_slice.stop'))
+
+    def serial_for_face(self, face_index):
+        """Return the road serial for a zero-based index into quads."""
+        return self._serial(face_index, attrgetter('face_slice.stop'))
+
+
+def build_map_mesh(roadmap, step=2.0):
+    """Return a 3D StaticMesh and its RoadMeshIndex for a RoadMap.
+
+    Sample each road with build_mesh() at a spacing of step meters.
+    Keep the vertices in RoadMap.roads order. Offset each quad's vertex
+    indices by the number of vertices in the preceding roads.
+
+    An empty map raises ValueError. A ValueError or NotImplementedError
+    from build_mesh() includes the road name or serial.
+    """
+    if not roadmap.roads:
+        raise ValueError('The file contains no roads.')
+
+    meshes = []
+    ranges = []
+    nvertex = nquad = 0
+    for serial, road in roadmap.roads.items():
+        try:
+            points, faces = build_mesh(road, step)
+        except (ValueError, NotImplementedError) as exc:
+            raise type(exc)(f'Road {road.name or serial}: {exc}') from exc
+        vend = nvertex + points.shape[0]
+        qend = nquad + faces.shape[0]
+        if vend > 2**31 or qend >= 2**31:
+            raise ValueError('Road mesh exceeds the 32-bit index range.')
+        ranges.append(RoadMeshRange(serial, slice(nvertex, vend),
+                                    slice(nquad, qend)))
+        meshes.append((points, faces))
+        nvertex, nquad = vend, qend
+
+    surface = core.StaticMesh(ndim=3, nnode=nvertex, nface=nquad)
+    surface.fcnds.ndarray[:, 0] = 4
+    for span, (points, faces) in zip(ranges, meshes):
+        surface.ndcrd.ndarray[span.vertex_slice] = points.ndarray
+        surface.fcnds.ndarray[span.face_slice, 1:] = (
+            faces.ndarray + span.vertex_slice.start)
+    surface.build_interior()
+    surface.build_boundary()
+    return surface, RoadMeshIndex(ranges)
 
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:
