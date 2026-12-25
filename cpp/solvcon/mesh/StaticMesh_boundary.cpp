@@ -49,7 +49,7 @@ void StaticMesh::add_bc(std::shared_ptr<StaticMeshBc> const & bnd)
             throw std::invalid_argument(std::format(
                 "StaticMesh::add_bc: face {} out of range [0, {})", ifc, nface()));
         }
-        if (fcjcl(ifc) >= 0)
+        if (fcicl(ifc) < 0 || fcjcl(ifc) >= 0)
         {
             throw std::invalid_argument(std::format(
                 "StaticMesh::add_bc: face {} is not a boundary face", ifc));
@@ -102,6 +102,10 @@ std::shared_ptr<StaticMeshBc> StaticMesh::find_bc(std::string const & name) cons
 /* NOLINTNEXTLINE(readability-function-cognitive-complexity) */
 void StaticMesh::build_boundary()
 {
+    if (ncell() == 0 && nface() != 0)
+    {
+        throw std::invalid_argument("build_boundary requires cells to identify boundary faces");
+    }
     if (0 != m_nbound)
     {
         throw std::runtime_error("StaticMesh::build_boundary: boundary is already built");
@@ -184,7 +188,10 @@ void StaticMesh::build_boundary()
 /* NOLINTNEXTLINE(readability-function-cognitive-complexity) */
 void StaticMesh::build_ghost()
 {
-
+    if (ncell() == 0 && nface() != 0)
+    {
+        throw std::invalid_argument("build_ghost requires cells");
+    }
     auto count_ghost_tuple = count_ghost();
     m_ngstnode = static_cast<uint_type>(std::get<0>(count_ghost_tuple));
     m_ngstface = static_cast<uint_type>(std::get<1>(count_ghost_tuple));
