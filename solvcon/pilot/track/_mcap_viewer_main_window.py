@@ -4,7 +4,7 @@
 
 """
 The main window of the open recording: one topic at a time, every scalar
-leaf decoded once and paged through a table.
+leaf of its topic record paged through a table.
 """
 
 import os
@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QPushButton, QLineEdit, QTableView,
                                QHeaderView, QStackedWidget, QAbstractItemView)
 
-from ...track import mcap
 from .._style import PaletteStyled
 from ._style import (Rules, font, header_colors, row_colors, ROW_PAD,
                      ROW_GAP, CAPTION_TEXT_PIXEL_SIZE, TOPIC_NAME_PIXEL_SIZE,
@@ -215,7 +214,10 @@ class _FieldHeader(QHeaderView):
 
 
 class McapMainWindow(PaletteStyled):
-    """One topic of the open recording, decoded into a paged table.
+    """One topic of the recording at ``path``, shown in a paged table.
+
+    The window never reads the recording: the owner gives it a topic
+    record to show, or the reason there is none.
 
     The sub-window forwards its close here, so ``closed`` is the one
     signal the owner needs to learn the window went away.
@@ -223,9 +225,9 @@ class McapMainWindow(PaletteStyled):
 
     closed = Signal()
 
-    def __init__(self, reader, parent=None):
+    def __init__(self, path, parent=None):
         super().__init__(parent)
-        self._reader = reader
+        self._path = path
         self._topic = None
         self._model = None
         layout = QVBoxLayout(self)
@@ -244,17 +246,17 @@ class McapMainWindow(PaletteStyled):
 
     @property
     def topic(self):
-        """The topic shown, or ``None`` before the first ``table()``."""
+        """The topic shown, or ``None`` before the first one arrives."""
         return self._topic
 
     @property
     def model(self):
-        """The table model, or ``None`` until ``table()`` decodes a topic."""
+        """The table model, or ``None`` while no topic record is shown."""
         return self._model
 
     @property
     def title(self):
-        return "MCAP viewer - {}".format(os.path.basename(self._reader.path))
+        return "MCAP viewer - {}".format(os.path.basename(self._path))
 
     def _build_toolbar(self, layout):
         toolbar = QWidget()
@@ -323,38 +325,30 @@ class McapMainWindow(PaletteStyled):
         page.addWidget(footer)
         return self._table_page
 
-    def table(self, topic):
-        """Show every scalar leaf of ``topic`` from its first page.
+    def drop_table(self):
+        """Free the table shown.
 
-        Return the table model, or ``None`` when the decoder cannot read
-        the topic; the body then says why.
+        The owner calls this before it reads another topic, so that the
+        columns of two topics are never in memory together.
         """
-        self._topic = topic
         # The view does not own its model; dropping the reference after
         # detaching it is what frees the previous topic's columns.
         self._table.setModel(None)
         self._model = None
+
+    def _reset(self, topic, type_name):
+        """Name ``topic`` in the toolbar and drop the table shown."""
+        self._topic = topic
+        self.drop_table()
         self._name.setText(topic)
-        self._type.hide()
+        self._type.setText(type_name)
+        self._type.setVisible(bool(type_name))
         self._summary.setText("")
-        try:
-            schema = self._reader.schema(topic)
-            if schema is not None:
-                self._type.setText(schema.name)
-                self._type.show()
 
-            # Without a schema there is no plan, and the reader says so.
-            plan = None if schema is None else mcap.DecodePlan(schema)
-
-            # TODO: (1) the extraction runs on the GUI thread.
-            # (2) the extraction is not paged, so it can be huge.
-            extraction = self._reader.extract(topic, plan)
-        except mcap.McapError as error:
-            self._notice.setText("Cannot decode {}: {}".format(topic, error))
-            self._pages.setCurrentWidget(self._notice)
-            return None
-
-        self._model = TopicTableModel(extraction, plan)
+    def show_topic(self, record):
+        """Show the topic ``record`` from its first page; return the model."""
+        self._reset(record.topic, record.type_name)
+        self._model = TopicTableModel(record.extraction, record.plan)
         self._table.setModel(self._model)
         self._table.resizeColumnsToContents()
         # The first page sizes the columns, so make room for the last index.
@@ -362,15 +356,21 @@ class McapMainWindow(PaletteStyled):
             str(self._model.message_count)) + 2 * ROW_GAP
         self._table.setColumnWidth(0, max(widest, self._table.columnWidth(0)))
         self._summary.setText("{:,} messages \u00b7 {} columns".format(
-            self._model.message_count, len(plan.fields)))
+            self._model.message_count, len(record.plan.fields)))
         self._pages.setCurrentWidget(self._table_page)
         self.page(1)
         return self._model
 
+    def show_error(self, topic, message, type_name=""):
+        """Say in the body why ``topic`` has no table."""
+        self._reset(topic, type_name)
+        self._notice.setText("Cannot decode {}: {}".format(topic, message))
+        self._pages.setCurrentWidget(self._notice)
+
     def page(self, number):
         """Turn to page ``number``; out of range clamps to the ends.
 
-        Return the page shown, or ``None`` until ``table()`` decodes a topic.
+        Return the page shown, or ``None`` while no topic record is shown.
         """
         if self._model is None:
             return None
