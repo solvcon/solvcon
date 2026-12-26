@@ -109,7 +109,8 @@ WrapStaticMesh::WrapStaticMesh(pybind11::module & mod, char const * pyname, char
         .def_timed("build_interior", &wrapped_type::build_interior, py::arg("do_metric") = true, py::arg("build_edge") = true)
         .def_timed("build_boundary", &wrapped_type::build_boundary)
         .def_timed("build_ghost", &wrapped_type::build_ghost)
-        .def_timed("build_edge", &wrapped_type::build_edge);
+        .def_timed("build_edge", &wrapped_type::build_edge)
+        .def_timed("build_surface", &wrapped_type::build_surface);
 
     (*this)
         .def(
@@ -157,6 +158,8 @@ WrapStaticMesh::WrapStaticMesh(pybind11::module & mod, char const * pyname, char
             SC_DECL_ARRAY(clnds)
             SC_DECL_ARRAY(clfcs)
             SC_DECL_ARRAY(ednds)
+            SC_DECL_ARRAY(fceds)
+            SC_DECL_ARRAY(edfcs)
             SC_DECL_ARRAY(bndfcs)
         ;
     // clang-format on

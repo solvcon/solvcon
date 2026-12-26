@@ -5,7 +5,11 @@
 
 #include <solvcon/mesh/StaticMesh.hpp>
 
-#include <set>
+#include <algorithm>
+#include <format>
+#include <limits>
+#include <map>
+#include <stdexcept>
 
 namespace solvcon
 {
@@ -542,6 +546,33 @@ struct FaceBuilder
 
 }; /* end struct FaceBuilder */
 
+static void validate_face(StaticMesh const & mesh, StaticMesh::uint_type ifc)
+{
+    auto const type = mesh.fctpn(ifc);
+    auto const count = mesh.fcnds(ifc, 0);
+    bool const triangle = type == CellType::TRIANGLE && count == 3;
+    bool const quad = type == CellType::QUADRILATERAL && count == 4;
+    if (!triangle && !quad)
+    {
+        throw std::invalid_argument("Expected a triangle or quadrilateral with matching node count");
+    }
+    for (int32_t i = 1; i <= count; ++i)
+    {
+        auto const node = mesh.fcnds(ifc, i);
+        if (node < 0 || static_cast<StaticMesh::uint_type>(node) >= mesh.nnode())
+        {
+            throw std::invalid_argument("Face node index out of range");
+        }
+        for (int32_t j = 1; j < i; ++j)
+        {
+            if (node == mesh.fcnds(ifc, j))
+            {
+                throw std::invalid_argument("Repeated node in face");
+            }
+        }
+    }
+}
+
 } /* end namespace detail */
 
 /**
@@ -550,6 +581,15 @@ struct FaceBuilder
  */
 void StaticMesh::build_faces_from_cells()
 {
+    if (ncell() == 0 && nface() != 0)
+    {
+        throw std::invalid_argument("build_interior requires cells to generate faces");
+    }
+    clear_face_adjacency();
+    if (nedge() != 0)
+    {
+        m_ednds.remake(small_vector<ssize_t>{0, 2});
+    }
     detail::FaceBuilder<number_base> fb(m_nnode, m_cltpn, m_clnds);
     m_nface = static_cast<uint_type>(fb.nface);
 
@@ -563,49 +603,96 @@ void StaticMesh::build_faces_from_cells()
     std::copy(fb.clfcs.vptr(0, 0), fb.clfcs.vptr(m_ncell, 0), m_clfcs.vptr(0, 0));
 }
 
+void StaticMesh::clear_face_adjacency()
+{
+    if (m_fceds.size() != 0)
+    {
+        m_fceds.remake(small_vector<ssize_t>{0, FCMND + 1});
+        m_edfcs.remake(small_vector<ssize_t>{0, 2});
+    }
+}
+
 void StaticMesh::build_edge()
 {
-    using etype = std::pair<int32_t, int32_t>;
-    std::set<etype> known_edges;
-    std::vector<etype> edges;
+    clear_face_adjacency();
+    build_edges_from_faces(false);
+}
 
-    size_t nedge_max = 0;
-    for (uint32_t ifc = 0; ifc < nface(); ++ifc)
+void StaticMesh::build_edges_from_faces(bool with_adjacency)
+{
+    using edge_type = std::pair<int_type, int_type>;
+    std::map<edge_type, size_t> edges;
+    for (uint_type ifc = 0; ifc < nface(); ++ifc)
     {
-        nedge_max += fcnds(ifc, 0);
-    }
-    edges.reserve(nedge_max);
-    // Can we optimize the memory allocation for the known_edges (std::set) too?
-
-    for (uint32_t ifc = 0; ifc < nface(); ++ifc)
-    {
-        for (int32_t inf = 1; inf <= fcnds(ifc, 0); ++inf)
+        int_type const count = fcnds(ifc, 0);
+        if (count < 0 || count > FCMND)
         {
-            // Determine the edge of this node index.
-            unsigned int const idx1 = (fcnds(ifc, 0) == inf) ? 1 : inf+1;
-            int32_t nd0 = fcnds(ifc, inf);
-            int32_t nd1 = fcnds(ifc, idx1);
-            if (nd0 > nd1) // Lower node index goes first.
+            throw std::invalid_argument("Invalid face node count");
+        }
+        if (with_adjacency)
+        {
+            m_fceds(ifc, 0) = count;
+        }
+        for (int_type i = 1; i <= count; ++i)
+        {
+            int_type const a = fcnds(ifc, i);
+            int_type const b = fcnds(ifc, i == count ? 1 : i + 1);
+            // Preserve the first encounter order, independent of winding.
+            auto const it = edges.try_emplace(std::minmax(a, b), edges.size()).first;
+            if (with_adjacency)
             {
-                std::swap(nd0, nd1);
-            }
-            // Add the edge to the container array.
-            etype const edge(nd0, nd1);
-            if (0 == known_edges.count(edge))
-            {
-                edges.push_back(edge);
-                known_edges.insert(edge);
+                if (it->second > std::numeric_limits<int_type>::max())
+                {
+                    throw std::overflow_error("Too many edges for 32-bit edge indices");
+                }
+                m_fceds(ifc, i) = static_cast<int_type>(it->second);
             }
         }
     }
 
-    // Build the edge node array and populate.
-    m_ednds.remake(small_vector<ssize_t>{static_cast<ssize_t>(edges.size()), 2}, 0);
-    for (size_t ied = 0; ied < edges.size(); ++ied)
+    m_ednds.remake(small_vector<ssize_t>{static_cast<ssize_t>(edges.size()), 2});
+    for (auto const & [nodes, ied] : edges)
     {
-        etype const edge = edges[ied];
-        m_ednds(ied, 0) = edge.first;
-        m_ednds(ied, 1) = edge.second;
+        m_ednds(ied, 0) = nodes.first;
+        m_ednds(ied, 1) = nodes.second;
+    }
+}
+
+void StaticMesh::build_surface()
+{
+    if (ndim() != 3)
+    {
+        throw std::invalid_argument("build_surface requires a 3D mesh");
+    }
+    clear_face_adjacency();
+    if (nface() > static_cast<uint_type>(std::numeric_limits<int_type>::max()))
+    {
+        throw std::overflow_error("Too many faces for 32-bit face indices");
+    }
+    for (uint_type ifc = 0; ifc < nface(); ++ifc)
+    {
+        detail::validate_face(*this, ifc);
+    }
+
+    m_fceds.remake(small_vector<ssize_t>{nface(), FCMND + 1}, -1);
+    build_edges_from_faces(true);
+
+    m_edfcs.remake(small_vector<ssize_t>{nedge(), 2}, -1);
+    for (int_type ifc = 0; ifc < static_cast<int_type>(nface()); ++ifc)
+    {
+        for (int_type i = 1; i <= m_fceds(ifc, 0); ++i)
+        {
+            auto const ied = m_fceds(ifc, i);
+            if (m_edfcs(ied, 1) >= 0)
+            {
+                clear_face_adjacency();
+                throw std::invalid_argument(std::format(
+                    "Edge {} (nodes {}, {}) belongs to more than two faces",
+                    ied, ednds(ied, 0), ednds(ied, 1)));
+            }
+            int_type const slot = m_edfcs(ied, 0) < 0 ? 0 : 1;
+            m_edfcs(ied, slot) = ifc;
+        }
     }
 }
 
