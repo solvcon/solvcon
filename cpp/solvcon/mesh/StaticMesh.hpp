@@ -301,10 +301,12 @@ public:
         , m_cltpn(small_vector<ssize_t>{static_cast<ssize_t>(ncell)})
         , m_clgrp(small_vector<ssize_t>{static_cast<ssize_t>(ncell)})
         , m_fcnds(small_vector<ssize_t>{static_cast<ssize_t>(nface), FCMND + 1})
-        , m_fccls(small_vector<ssize_t>{static_cast<ssize_t>(nface), FCREL})
+        , m_fccls(small_vector<ssize_t>{static_cast<ssize_t>(nface), FCREL}, -1)
         , m_clnds(small_vector<ssize_t>{static_cast<ssize_t>(ncell), CLMND + 1})
         , m_clfcs(small_vector<ssize_t>{static_cast<ssize_t>(ncell), CLMFC + 1})
         , m_ednds(small_vector<ssize_t>{0, 2})
+        , m_fceds(small_vector<ssize_t>{0, FCMND + 1})
+        , m_edfcs(small_vector<ssize_t>{0, 2})
         , m_bndfcs(small_vector<ssize_t>{0, StaticMeshBc::BFREL})
     {
     }
@@ -374,8 +376,18 @@ public:
 
     void build_edge();
 
+    /**
+     * Build edges and both directions of face-edge incidence for 3D faces.
+     * Each fceds row starts with an edge count. Each edfcs row holds one
+     * or two face IDs, with -1 in the unused slot of a perimeter edge.
+     * Reject edges shared by more than two faces.
+     */
+    void build_surface();
+
 private:
 
+    void clear_face_adjacency();
+    void build_edges_from_faces(bool with_adjacency);
     void build_faces_from_cells();
     void calc_metric();
 
@@ -446,6 +458,8 @@ private:                                                                \
     SC_DECL_StaticMesh_ARRAY(int_type, clnds);
     SC_DECL_StaticMesh_ARRAY(int_type, clfcs);
     SC_DECL_StaticMesh_ARRAY(int_type, ednds);
+    SC_DECL_StaticMesh_ARRAY(int_type, fceds);
+    SC_DECL_StaticMesh_ARRAY(int_type, edfcs);
     // boundary information.
     SC_DECL_StaticMesh_ARRAY(int_type, bndfcs);
     std::vector<std::shared_ptr<StaticMeshBc>> m_bcs;

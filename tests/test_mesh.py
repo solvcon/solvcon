@@ -288,6 +288,136 @@ class StaticMeshTC(unittest.TestCase):
         #       Line type behavior.
 
 
+class FaceAdjacencyTC(unittest.TestCase):
+
+    @staticmethod
+    def _surface(nnode, faces):
+        mh = solvcon.StaticMesh(ndim=3, nnode=nnode, nface=len(faces))
+        for i, nodes in enumerate(faces):
+            n = len(nodes)
+            mh.fctpn[i] = mh.TRIANGLE if n == 3 else mh.QUADRILATERAL
+            mh.fcnds[i, :n + 1] = (n, *nodes)
+        return mh
+
+    def test_quad_and_triangle_share_reversed_edge(self):
+        mh = self._surface(5, [(0, 1, 2, 3), (2, 1, 4)])
+        mh.ndcrd[:] = [(0, 0, 0), (1, 0, 0), (1, 1, 1),
+                       (0, 1, 1), (1, 0, 2)]
+        mh.build_surface()
+
+        self.assertEqual((mh.nface, mh.nedge, mh.ncell), (2, 6, 0))
+        self.assertEqual(mh.ednds.tolist(), [
+            [0, 1], [1, 2], [2, 3], [0, 3], [1, 4], [2, 4]])
+        self.assertEqual(mh.fceds.tolist(),
+                         [[4, 0, 1, 2, 3], [3, 1, 4, 5, -1]])
+        self.assertEqual(mh.edfcs.tolist(), [
+            [0, -1], [0, 1], [0, -1], [0, -1], [1, -1], [1, -1]])
+        self.assertTrue((mh.fccls.ndarray == -1).all())
+        self.assertEqual(mh.nbound, 0)
+        np.testing.assert_array_equal(mh.ndcrd.ndarray[:, 2], [0, 0, 1, 1, 2])
+
+    def test_partial_edge_at_t_junction(self):
+        mh = self._surface(7, [(0, 1, 2, 3), (3, 4, 5, 6)])
+        mh.ndcrd[:] = [(0, 0, 0), (2, 0, 0), (2, 1, 0), (0, 1, 0),
+                       (1, 1, 0), (1, 2, 0), (0, 2, 0)]
+        mh.build_surface()
+        self.assertEqual(mh.nedge, 8)
+        self.assertTrue((mh.edfcs.ndarray[:, 1] == -1).all())
+
+    def test_third_face_rejected_without_partial_adjacency(self):
+        mh = self._surface(5, [(0, 1, 2), (1, 0, 3), (0, 2, 4)])
+        mh.build_surface()
+        self.assertEqual(mh.edfcs.ndarray[0].tolist(), [0, 1])
+
+        mh.fcnds[2, 2] = 1
+        with self.assertRaisesRegex(ValueError, 'Edge 0 .*more than two'):
+            mh.build_surface()
+        self.assertEqual(mh.fceds.shape, (0, 5))
+        self.assertEqual(mh.edfcs.shape, (0, 2))
+
+        mh.fcnds[2, 2] = 2
+        mh.build_surface()
+        self.assertEqual(mh.edfcs.ndarray[2].tolist(), [0, 2])
+
+    def test_rebuild_after_joining_coincident_edges(self):
+        mh = self._surface(6, [(0, 1, 2), (3, 4, 5)])
+        mh.ndcrd[:] = [(0, 0, 0), (1, 0, 0), (0, 1, 0),
+                       (0, 1, 0), (1, 0, 0), (1, 1, 1)]
+        mh.build_surface()
+        self.assertEqual(mh.nedge, 6)
+        self.assertTrue((mh.edfcs.ndarray[:, 1] == -1).all())
+        mh.fcnds[1, 1:3] = 2, 1
+        mh.build_surface()
+        self.assertEqual(mh.nedge, 5)
+        self.assertEqual(mh.fceds[0, 2], mh.fceds[1, 1])
+        self.assertEqual(mh.edfcs.ndarray[1].tolist(), [0, 1])
+        edges = mh.ednds.ndarray.copy()
+        mh.build_edge()
+        np.testing.assert_array_equal(edges, mh.ednds.ndarray)
+        self.assertEqual(mh.fceds.shape[0], 0)
+        self.assertEqual(mh.edfcs.shape, (0, 2))
+
+    def test_volume_build_still_accepts_edges_with_many_faces(self):
+        mh = solvcon.StaticMesh(ndim=3, nnode=5, ncell=2)
+        mh.cltpn.fill(mh.TETRAHEDRON)
+        mh.clnds[:, :5] = [(4, 0, 1, 2, 3), (4, 0, 2, 1, 4)]
+        mh.build_interior(do_metric=False)
+        self.assertEqual(mh.fceds.shape[0], 0)
+        edges = mh.ednds.ndarray.copy()
+        cells = mh.fccls.ndarray.copy()
+        with self.assertRaisesRegex(ValueError, 'more than two faces'):
+            mh.build_surface()
+        np.testing.assert_array_equal(mh.ednds.ndarray, edges)
+        np.testing.assert_array_equal(mh.fccls.ndarray, cells)
+        self.assertEqual((mh.nface, mh.nedge), (7, 9))
+        self.assertEqual(mh.edfcs.shape, (0, 2))
+        mh.build_interior(do_metric=False, build_edge=False)
+        self.assertEqual((mh.nedge, mh.edfcs.shape[0]), (0, 0))
+
+    def test_ghost_faces_do_not_enter_body_adjacency(self):
+        mh = solvcon.StaticMesh(3, 4, ncell=1)
+        mh.ndcrd[:] = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+        mh.cltpn.fill(mh.TETRAHEDRON)
+        mh.clnds[0, :5] = 4, 0, 1, 2, 3
+        mh.build_interior()
+        mh.build_surface()
+        before = mh.edfcs.ndarray.copy()
+        mh.build_boundary()
+        mh.build_ghost()
+        mh.build_surface()
+        self.assertGreater(mh.ngstface, 0)
+        self.assertEqual(mh.fceds.shape[0], 4)
+        np.testing.assert_array_equal(mh.edfcs.ndarray, before)
+        self.assertTrue((mh.edfcs.ndarray[:, 1] >= 0).all())
+
+    def test_cell_builders_preserve_standalone_faces(self):
+        mh = self._surface(3, [(0, 1, 2)])
+        mh.build_surface()
+        with self.assertRaisesRegex(ValueError, 'not a boundary face'):
+            mh.add_bc('surface', [0])
+        for build in (mh.build_interior, mh.build_boundary, mh.build_ghost):
+            with self.assertRaisesRegex(ValueError, 'requires cells'):
+                build()
+        self.assertEqual((mh.nface, mh.nedge, mh.nbound), (1, 3, 0))
+        self.assertEqual(mh.edfcs.tolist(), [[0, -1]] * 3)
+
+    def test_empty_and_invalid_input(self):
+        mh = self._surface(0, [])
+        mh.build_surface()
+        self.assertEqual(mh.edfcs.shape, (0, 2))
+        with self.assertRaisesRegex(ValueError, '3D'):
+            solvcon.StaticMesh(2, 0).build_surface()
+        for nodes in [(0, 1, 0), (0, 1, -1), (0, 1, 3), (0, 1)]:
+            with self.subTest(nodes=nodes):
+                mh = self._surface(3, [nodes])
+                with self.assertRaises(ValueError):
+                    mh.build_surface()
+        mh = self._surface(3, [(0, 1, 2)])
+        mh.fctpn[0] = mh.LINE
+        with self.assertRaises(ValueError):
+            mh.build_surface()
+
+
 class StaticMeshBcTC(unittest.TestCase):
     """Populate boundary-condition groups from Python.
 
