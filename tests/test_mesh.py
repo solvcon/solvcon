@@ -34,6 +34,7 @@ class StaticMeshTC(unittest.TestCase):
         self.assertEqual((mh.ngstcell + mh.ncell,), mh.clvol.shape)
 
         self.assertEqual((mh.ngstface + mh.nface,), mh.fctpn.shape)
+        self.assertEqual((mh.ngstface + mh.nface,), mh.fcgrp.shape)
         self.assertEqual((mh.ngstcell + mh.ncell,), mh.cltpn.shape)
         self.assertEqual((mh.ngstcell + mh.ncell,), mh.clgrp.shape)
 
@@ -138,6 +139,28 @@ class StaticMeshTC(unittest.TestCase):
         for name in ('ndcrd', 'fccnd', 'fcnml', 'clcnd', 'clvol'):
             np.testing.assert_allclose(getattr(meshes[0], name).ndarray,
                                        getattr(meshes[1], name).ndarray)
+
+    def test_face_group_of_generated_faces(self):
+        mh = solvcon.StaticMesh(ndim=2, nnode=4, nface=0, ncell=3)
+        mh.ndcrd.ndarray[:, :] = (0, 0), (-1, -1), (1, -1), (0, 1)
+        mh.cltpn.ndarray[:] = solvcon.StaticMesh.TRIANGLE
+        mh.clnds.ndarray[:, :4] = (3, 0, 1, 2), (3, 0, 2, 3), (3, 0, 3, 1)
+        mh.build_interior()
+        self.assertEqual(mh.fcgrp.tolist(), [-1] * 6)
+
+        # Rebuilding makes new faces, which carry no group.
+        mh.fcgrp.ndarray[:] = 7
+        mh.build_interior()
+        self.assertEqual(mh.fcgrp.tolist(), [-1] * 6)
+
+        # Ghost faces carry no group and the interior faces keep theirs.
+        groups = [3, 1, 4, 1, 5, 9]
+        mh.fcgrp.ndarray[:] = groups
+        mh.build_boundary()
+        mh.build_ghost()
+        self.assertEqual(mh.ngstface, 6)
+        self.assertEqual(mh.fcgrp.ndarray[:6].tolist(), [-1] * 6)
+        self.assertEqual(mh.fcgrp.ndarray[6:].tolist(), groups)
 
     def test_2d_trivial_triangles(self):
         mh = solvcon.StaticMesh(ndim=2, nnode=4, nface=0, ncell=3)
@@ -315,6 +338,13 @@ class FaceAdjacencyTC(unittest.TestCase):
         self.assertTrue((mh.fccls.ndarray == -1).all())
         self.assertEqual(mh.nbound, 0)
         np.testing.assert_array_equal(mh.ndcrd.ndarray[:, 2], [0, 0, 1, 1, 2])
+
+    def test_face_group_of_supplied_faces(self):
+        mh = self._surface(5, [(0, 1, 2, 3), (2, 1, 4)])
+        self.assertEqual(mh.fcgrp.tolist(), [-1, -1])
+        mh.fcgrp.ndarray[:] = [5, 8]
+        mh.build_surface()
+        self.assertEqual(mh.fcgrp.tolist(), [5, 8])
 
     def test_partial_edge_at_t_junction(self):
         mh = self._surface(7, [(0, 1, 2, 3), (3, 4, 5, 6)])
