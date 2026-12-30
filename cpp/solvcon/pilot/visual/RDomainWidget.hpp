@@ -260,6 +260,13 @@ public:
      */
     void colorByQuality(CellQualityHelper::Metric metric);
 
+    /**
+     * Color the mesh surface by one value per node through the continuous
+     * colormap and scalar bar. @p values holds one value per node in node order.
+     * The color varies linearly inside each triangle of a face.
+     */
+    void colorSurfaceByNodeValue(SimpleArray<float> const & values, std::string const & title);
+
     /// The (min, max) range of the quality metric over the cells.
     std::pair<real_type, real_type> qualityRange(CellQualityHelper::Metric metric) const;
 
@@ -402,6 +409,19 @@ private:
     void installMetricField(
         std::vector<float> const & primitive_value,
         std::string const & title);
+
+    /**
+     * Install a continuous scalar field from (nvert, 3) vertices, (nvert,)
+     * scalars and (ntri, 3) indices, colored through the current colormap
+     * and auto-ranged, with a legend titled @p title. @p under_edges keeps
+     * the mesh wireframe visible over the field.
+     */
+    void installContinuousField(
+        SimpleArray<float> const & vertices,
+        SimpleArray<float> const & scalars,
+        SimpleArray<uint32_t> const & indices,
+        std::string const & title,
+        bool under_edges = false);
 
     /// Fan-triangulate the mesh surface primitives (2D cells, or 3D boundary
     /// faces) into the interleaved position/scalar/index arrays, tagging every

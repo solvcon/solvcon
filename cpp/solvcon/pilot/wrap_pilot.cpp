@@ -446,6 +446,14 @@ class SOLVCON_PYTHON_WRAPPER_VISIBILITY WrapRDomainWidget
                 "\"aspect_ratio\", \"skewness\", \"min_angle\", \"max_angle\") "
                 "through the continuous colormap and scalar bar.")
             .def(
+                "colorSurfaceByNodeValue",
+                &wrapped_type::colorSurfaceByNodeValue,
+                py::arg("values"),
+                py::arg("title"),
+                "Color the mesh surface by one value per node through the "
+                "continuous colormap and scalar bar. The values follow the "
+                "node order.")
+            .def(
                 "qualityRange",
                 [](wrapped_type & self, CellQualityHelper::Metric metric)
                 {

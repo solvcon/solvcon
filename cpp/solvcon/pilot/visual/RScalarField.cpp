@@ -37,7 +37,7 @@ RScalarField::RScalarField(
     size_t const nvert = vertices.shape(0);
     size_t const nface = indices.shape(0);
     size_t const corners = indices.shape(1);
-    m_has_quad_edges = corners == 4;
+    m_under_edges = corners == 4;
     if (0 == nvert || 0 == nface)
     {
         return;

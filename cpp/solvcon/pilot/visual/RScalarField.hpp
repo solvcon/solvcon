@@ -62,6 +62,12 @@ public:
     float rangeLo() const { return m_range_lo; }
     float rangeHi() const { return m_range_hi; }
 
+    /**
+     * Push the field back in depth, so that lines drawn on the same
+     * geometry stay visible. Call it before the first frame.
+     */
+    void setUnderEdges(bool under) { m_under_edges = under; }
+
     void updateUniform(QRhiResourceUpdateBatch * batch, QMatrix4x4 const & view_proj) override;
 
     void release() override;
@@ -72,8 +78,8 @@ protected:
 
     QRhiGraphicsPipeline::Topology topology() const override { return QRhiGraphicsPipeline::Triangles; }
 
-    int depthBias() const override { return m_has_quad_edges ? 1 : 0; }
-    float slopeScaledDepthBias() const override { return m_has_quad_edges ? 0.5f : 0.0f; }
+    int depthBias() const override { return m_under_edges ? 1 : 0; }
+    float slopeScaledDepthBias() const override { return m_under_edges ? 0.5f : 0.0f; }
 
     QRhiVertexInputLayout vertexInputLayout() const override;
 
@@ -92,7 +98,7 @@ private:
     void packRange();
 
     RColormap m_colormap;
-    bool m_has_quad_edges = false;
+    bool m_under_edges = false;
 
     // Interleaved [x, y, z, s] per vertex, captured at construction.
     SimpleCollector<float> m_interleaved;
