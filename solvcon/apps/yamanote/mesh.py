@@ -1,7 +1,7 @@
 # Copyright (c) 2026, solvcon team <contact@solvcon.net>
 # BSD 3-Clause License, see COPYING
 
-"""Sample an ODR road surface as shared XYZ vertices and quad faces."""
+"""Build surface meshes for ODR roads."""
 
 from bisect import bisect_right
 import math
@@ -76,6 +76,10 @@ def build_mesh(road, step=2.0):
     # Check the sampling step and the lane layout used by the first row.
     if not math.isfinite(step) or step <= 0:
         raise ValueError('step must be finite and positive')
+    if not math.isfinite(road.length):
+        raise ValueError('road length must be finite')
+    if not road.sections:
+        raise ValueError('road contains no lane sections')
     if any(any(seg[1:]) for seg in road.lane_offset.segs):
         raise NotImplementedError('lane offset is not supported')
     lane_ids = sorted(road.sections[0].lane_records, reverse=True)
@@ -129,6 +133,47 @@ def build_mesh(road, step=2.0):
             face = row * (ncol - 1) + col
             quads[face, :] = (left, right, right + ncol, left + ncol)
     return vertices, quads
+
+
+def build_map_mesh(roadmap, step=2.0):
+    """Return a 3D StaticMesh of the road surfaces in a RoadMap.
+
+    Sample each road with build_mesh() at a spacing of step meters.
+    The vertices and faces follow the order of RoadMap.roads. fcgrp
+    holds the road serial of each face. Roads share no vertices.
+
+    An empty map raises ValueError. A ValueError or NotImplementedError
+    from build_mesh() includes the road name or serial.
+    """
+    if not roadmap.roads:
+        raise ValueError('The file contains no roads.')
+
+    meshes = []
+    nvertex = nquad = 0
+    for serial, road in roadmap.roads.items():
+        try:
+            points, faces = build_mesh(road, step)
+        except (ValueError, NotImplementedError) as exc:
+            raise type(exc)(f'Road {road.name or serial}: {exc}') from exc
+        meshes.append((serial, points, faces))
+        nvertex += points.shape[0]
+        nquad += faces.shape[0]
+        if nvertex > 2**31:
+            raise ValueError('Road mesh exceeds the 32-bit index range.')
+
+    surface = core.StaticMesh(ndim=3, nnode=nvertex, nface=nquad)
+    surface.fctpn.ndarray[:] = core.StaticMesh.QUADRILATERAL
+    surface.fcnds.ndarray[:, 0] = 4
+    vstart = qstart = 0
+    for serial, points, faces in meshes:
+        vend = vstart + points.shape[0]
+        qend = qstart + faces.shape[0]
+        surface.ndcrd.ndarray[vstart:vend] = points.ndarray
+        surface.fcnds.ndarray[qstart:qend, 1:] = faces.ndarray + vstart
+        surface.fcgrp.ndarray[qstart:qend] = serial
+        vstart, qstart = vend, qend
+    surface.build_surface()
+    return surface
 
 
 # vim: set ff=unix fenc=utf8 et sw=4 ts=4 sts=4:
