@@ -595,6 +595,8 @@ void StaticMesh::build_faces_from_cells()
 
     // recreate member tables.
     fb.rebuild_fctpn(m_fctpn);
+    // The generated faces are new, so no earlier group applies to them.
+    m_fcgrp.remake(small_vector<ssize_t>{static_cast<ssize_t>(nface())}, -1);
     fb.rebuild_fcnds(m_fcnds);
     fb.rebuild_fccls(m_fccls);
     m_fccnd.remake(small_vector<ssize_t>{static_cast<ssize_t>(nface()), m_ndim}, 0);

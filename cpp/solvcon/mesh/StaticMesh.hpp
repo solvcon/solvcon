@@ -298,6 +298,7 @@ public:
         , m_clcnd(small_vector<ssize_t>{static_cast<ssize_t>(ncell), m_ndim}, 0)
         , m_clvol(small_vector<ssize_t>{static_cast<ssize_t>(ncell)}, 0)
         , m_fctpn(small_vector<ssize_t>{static_cast<ssize_t>(nface)})
+        , m_fcgrp(small_vector<ssize_t>{static_cast<ssize_t>(nface)}, -1)
         , m_cltpn(small_vector<ssize_t>{static_cast<ssize_t>(ncell)})
         , m_clgrp(small_vector<ssize_t>{static_cast<ssize_t>(ncell)})
         , m_fcnds(small_vector<ssize_t>{static_cast<ssize_t>(nface), FCMND + 1})
@@ -450,6 +451,8 @@ private:                                                                \
     SC_DECL_StaticMesh_ARRAY(real_type, clvol);
     // meta arrays.
     SC_DECL_StaticMesh_ARRAY(int_type, fctpn);
+    /// The caller defines the meaning of a face group. -1 marks a face without a group.
+    SC_DECL_StaticMesh_ARRAY(int_type, fcgrp);
     SC_DECL_StaticMesh_ARRAY(int_type, cltpn);
     SC_DECL_StaticMesh_ARRAY(int_type, clgrp);
     // connectivity arrays.

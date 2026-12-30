@@ -151,6 +151,7 @@ WrapStaticMesh::WrapStaticMesh(pybind11::module & mod, char const * pyname, char
             SC_DECL_ARRAY(clcnd)
             SC_DECL_ARRAY(clvol)
             SC_DECL_ARRAY(fctpn)
+            SC_DECL_ARRAY(fcgrp)
             SC_DECL_ARRAY(cltpn)
             SC_DECL_ARRAY(clgrp)
             SC_DECL_ARRAY(fcnds)

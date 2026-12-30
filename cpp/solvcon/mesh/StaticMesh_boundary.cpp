@@ -232,6 +232,7 @@ void StaticMesh::build_ghost()
     SC_DECL_GHOST_SWAP1(clvol, real_type, cell, 0)
     // meta arrays.
     SC_DECL_GHOST_SWAP1(fctpn, int_type, face, 0)
+    SC_DECL_GHOST_SWAP1(fcgrp, int_type, face, -1)
     SC_DECL_GHOST_SWAP1(cltpn, int_type, cell, 0)
     SC_DECL_GHOST_SWAP1(clgrp, int_type, cell, -1)
     // connectivity arrays.
