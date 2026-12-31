@@ -25,6 +25,7 @@ except ImportError:
     foxglove_mcap_writer = None
 
 TOPIC = "/vehicle/brake"
+DIAG_TOPIC = "/diagnostics"
 BRAKE_IDL = b"""
 module vehicle_msgs {
   module msg {
@@ -37,7 +38,7 @@ module vehicle_msgs {
 
 
 def write_fixture(path):
-    """One topic of one message, decodable so the main window fills."""
+    """One topic the main window can decode, and one it cannot."""
     with open(path, "wb") as fp:
         writer = foxglove_mcap_writer.Writer(fp)
         writer.start(profile="ros2")
@@ -45,6 +46,10 @@ def write_fixture(path):
                                            "ros2idl", BRAKE_IDL)
         channel_id = writer.register_channel(TOPIC, "cdr", schema_id)
         writer.add_message(channel_id, 10, b"\0\x01\0\0\x01", 10)
+        schema_id = writer.register_schema("diagnostics", "jsonschema",
+                                           b"{}")
+        channel_id = writer.register_channel(DIAG_TOPIC, "json", schema_id)
+        writer.add_message(channel_id, 20, b"{}", 20)
         writer.finish()
 
 
@@ -84,7 +89,8 @@ class McapPanelTC(unittest.TestCase):
         self.assertFalse(self.feature._dock.isHidden())
         topics = self.feature.panel._topics
         self.assertEqual([topics.item(i).data(_mcap_viewer._TOPIC_ROLE)
-                          for i in range(topics.count())], [TOPIC])
+                          for i in range(topics.count())],
+                         [TOPIC, DIAG_TOPIC])
         self.assertEqual(
             self.mgr.mainWindow.dockWidgetArea(self.feature._dock),
             Qt.RightDockWidgetArea)
@@ -128,6 +134,15 @@ class McapPanelTC(unittest.TestCase):
         model = viewer.model
         topics.itemClicked.emit(topics.item(0))
         self.assertIs(viewer.model, model)
+
+        # A topic the decoder cannot read puts the reason in the window
+        # and leaves no table of the topic before it.
+        topics.itemClicked.emit(topics.item(1))
+        self.assertEqual(viewer.topic, DIAG_TOPIC)
+        self.assertIsNone(viewer.model)
+        self.assertEqual(viewer._type.text(), "diagnostics")
+        self.assertIs(viewer._pages.currentWidget(), viewer._notice)
+        self.assertIn("Cannot decode /diagnostics", viewer._notice.text())
 
         # Another file replaces the window; the new one waits for a topic.
         self.feature.open_file(self.path)
