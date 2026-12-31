@@ -762,6 +762,77 @@ void RDomainWidget::colorByQuality(CellQualityHelper::Metric metric)
     installMetricField(primitive, CellQualityHelper::name(metric));
 }
 
+void RDomainWidget::colorSurfaceByNodeValue(SimpleArray<float> const & values, std::string const & title)
+{
+    if (nullptr == m_mesh)
+    {
+        return;
+    }
+    StaticMesh const & mh = *m_mesh;
+    if (values.ndim() != 1 || static_cast<size_t>(values.shape(0)) != mh.nnode())
+    {
+        throw std::invalid_argument("RDomainWidget: values must have shape (nnode,)");
+    }
+
+    // Adjacent faces share the vertex of a node, so the color is continuous
+    // across their common edge.
+    uint32_t const ndim = mh.ndim();
+    SimpleArray<float> vertices(small_vector<ssize_t>{static_cast<ssize_t>(mh.nnode()), 3});
+    for (uint32_t ind = 0; ind < mh.nnode(); ++ind)
+    {
+        for (uint32_t dim = 0; dim < 3; ++dim)
+        {
+            vertices(ind, dim) = (dim < ndim) ? static_cast<float>(mh.ndcrd(ind, dim)) : 0.0f;
+        }
+    }
+
+    SimpleCollector<uint32_t> corners;
+    auto add_polygon = [&corners](auto node, int32_t nnd)
+    {
+        for (int32_t k = 1; k + 1 < nnd; ++k)
+        {
+            corners.push_back(static_cast<uint32_t>(node(0)));
+            corners.push_back(static_cast<uint32_t>(node(k)));
+            corners.push_back(static_cast<uint32_t>(node(k + 1)));
+        }
+    };
+    if (3 == ndim)
+    {
+        // A mesh with cells shows its boundary shell, because its interior
+        // faces are hidden. A mesh without cells is a surface itself and
+        // shows every face.
+        bool const shell = mh.ncell() != 0;
+        SimpleArray<int32_t> const & bndfcs = mh.bndfcs();
+        size_t const nsurface = shell ? static_cast<size_t>(bndfcs.shape(0)) : mh.nface();
+        for (size_t it = 0; it < nsurface; ++it)
+        {
+            int32_t const ifc = shell ? bndfcs(it, 0) : static_cast<int32_t>(it);
+            add_polygon(
+                [&mh, ifc](int32_t k)
+                { return mh.fcnds(ifc, k + 1); },
+                mh.fcnds(ifc, 0));
+        }
+    }
+    else
+    {
+        for (uint32_t icl = 0; icl < mh.ncell(); ++icl)
+        {
+            add_polygon(
+                [&mh, icl](int32_t k)
+                { return mh.clnds(icl, k + 1); },
+                mh.clnds(icl, 0));
+        }
+    }
+    if (corners.empty())
+    {
+        return;
+    }
+
+    ssize_t const ntriangle = static_cast<ssize_t>(corners.size() / 3);
+    SimpleArray<uint32_t> const indices = corners.as_array().reshape(small_vector<ssize_t>{ntriangle, 3});
+    installContinuousField(vertices, values, indices, title, true);
+}
+
 std::pair<real_type, real_type> RDomainWidget::qualityRange(CellQualityHelper::Metric metric) const
 {
     if (nullptr == m_mesh)
@@ -951,15 +1022,25 @@ void RDomainWidget::installMetricField(
     SimpleArray<float> sa;
     SimpleArray<uint32_t> ia;
     pack_scalar_arrays(verts, scals, tris, va, sa, ia);
+    installContinuousField(va, sa, ia, title);
+}
 
-    // A metric is continuous, so drop any categorical map left from a cell
-    // coloring and let the field auto-range over the metric values.
+void RDomainWidget::installContinuousField(
+    SimpleArray<float> const & vertices,
+    SimpleArray<float> const & scalars,
+    SimpleArray<uint32_t> const & indices,
+    std::string const & title,
+    bool under_edges)
+{
+    // The values are continuous, so drop any categorical map left from a
+    // cell coloring and let the field auto-range over the values.
     if ("categorical" == m_colormap.name())
     {
         m_colormap = RColormap::named("viridis");
     }
     m_range_pinned = false;
-    auto field = std::make_unique<RScalarField>(va, sa, ia, m_colormap);
+    auto field = std::make_unique<RScalarField>(vertices, scalars, indices, m_colormap);
+    field->setUnderEdges(under_edges);
     m_range_lo = field->rangeLo();
     m_range_hi = field->rangeHi();
     m_scalar_bar.setColormap(m_colormap);

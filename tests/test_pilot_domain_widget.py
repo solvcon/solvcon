@@ -58,6 +58,18 @@ def _make_3d_mesh():
     return mh
 
 
+def _make_surface_mesh():
+    """Two quadrilaterals that share an edge, without volume cells."""
+    core = solvcon.core
+    mh = core.StaticMesh(ndim=3, nnode=6, nface=2)
+    mh.ndcrd.ndarray[:, :] = [(0, 0, 0), (1, 0, 0), (2, 0, 1),
+                              (0, 1, 0), (1, 1, 0), (2, 1, 1)]
+    mh.fctpn.ndarray[:] = core.StaticMesh.QUADRILATERAL
+    mh.fcnds.ndarray[:, :] = [(4, 0, 1, 4, 3), (4, 1, 2, 5, 4)]
+    mh.build_surface()
+    return mh
+
+
 def _show_only(widget, name):
     """Draw only the named mesh style, hiding the other two."""
     for style in ("surface", "wireframe", "points"):
@@ -1011,6 +1023,84 @@ class RDomainWidgetCellColoringTC(unittest.TestCase):
         widget.colorByCellGroup()
         widget.colorByBoundary()
         widget.clearCellColoring()
+
+
+def _color_by_node(widget, values):
+    import numpy as np
+    widget.colorSurfaceByNodeValue(
+        solvcon.core.SimpleArrayFloat32(
+            array=np.array(values, dtype='float32')), "height")
+
+
+@testing.requires_pilot
+class RDomainWidgetNodeValueTC(unittest.TestCase):
+    """Continuous coloring of the mesh surface by one value per node."""
+
+    @classmethod
+    def setUpClass(cls):
+        pilot.RManager.instance.setUp()
+
+    def test_range_spans_node_values(self):
+        """The range comes from the nodes, so no face average narrows it."""
+        for mesh in (_make_surface_mesh(), _make_2d_mesh()):
+            widget = pilot.RDomainWidget()
+            widget.updateMesh(mesh)
+            _color_by_node(widget, [3, 1, 4, 1, 5, 9])
+            self.assertEqual(widget.scalarRange, (1.0, 9.0))
+
+    def test_range_on_mesh_with_ghost_nodes(self):
+        """The values follow the node order and skip the ghost nodes."""
+        mesh = _make_3d_mesh()
+        self.assertGreater(mesh.ngstnode, 0)
+        widget = pilot.RDomainWidget()
+        widget.updateMesh(mesh)
+        _color_by_node(widget, [2, 7, 1, 8])
+        self.assertEqual(widget.scalarRange, (1.0, 8.0))
+
+    def test_color_varies_inside_a_face(self):
+        """Each face spans the low and the high value. A coloring by face
+        would give both faces the same average color."""
+        widget = pilot.RDomainWidget()
+        widget.resize(320, 240)
+        widget.colormap = "jet"
+        widget.updateMesh(_make_surface_mesh())
+        _show_only(widget, "surface")
+        _color_by_node(widget, [0, 1, 0, 0, 1, 0])
+        widget.fitCameraToScene()
+        image = _grab_or_skip(widget)
+        self.assertGreater(_count_dominant(image, 2), 20)
+        self.assertGreater(_count_dominant(image, 0), 20)
+
+    def test_wrong_length_raises(self):
+        widget = pilot.RDomainWidget()
+        widget.updateMesh(_make_surface_mesh())
+        with self.assertRaisesRegex(ValueError, "nnode"):
+            _color_by_node(widget, [0, 1, 2])
+
+    def test_without_mesh_is_noop(self):
+        widget = pilot.RDomainWidget()
+        _color_by_node(widget, [0, 1, 2])
+        self.assertEqual(widget.scalarRange, (0.0, 1.0))
+
+    def test_wireframe_stays_over_the_coloring(self):
+        """The coloring lies on the wireframe, so it must not hide a line."""
+        def dark(widget):
+            widget.fitCameraToScene()
+            array = _rgb_array(_grab_or_skip(widget))
+            return int((array.max(axis=2) < 60).sum())
+
+        bare = pilot.RDomainWidget()
+        bare.resize(320, 240)
+        bare.updateMesh(_make_surface_mesh())
+        lines = dark(bare)
+        self.assertGreater(lines, 100)
+
+        colored = pilot.RDomainWidget()
+        colored.resize(320, 240)
+        colored.colormap = "jet"
+        colored.updateMesh(_make_surface_mesh())
+        _color_by_node(colored, [1, 1, 1, 1, 1, 1])
+        self.assertGreater(dark(colored), 0.9 * lines)
 
 
 def _make_quality_mesh():
