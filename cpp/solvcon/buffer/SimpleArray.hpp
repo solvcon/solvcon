@@ -623,14 +623,9 @@ public:
     value_type average(A const & weight) const
     {
         auto athis = static_cast<A const *>(this);
-        const shape_type & weight_shape = weight.shape();
-        const shape_type & athis_shape = athis->shape();
-        for (size_t i = 0; i < athis_shape.size(); ++i)
+        if (weight.shape() != athis->shape())
         {
-            if (weight_shape[i] != athis_shape[i])
-            {
-                throw std::runtime_error("SimpleArray::average(): weight shape does not match array shape");
-            }
+            throw std::runtime_error("SimpleArray::average(): weight shape does not match array shape");
         }
         value_type sum = 0;
         value_type total_weight = 0;

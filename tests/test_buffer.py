@@ -3204,6 +3204,48 @@ class SimpleArrayCalculatorsTC(unittest.TestCase):
         savg = sarr.average(weight=sweights)
         self.assertEqual(npavg, savg)
 
+    def test_average_weight_ranks(self):
+        for rank in range(1, 6):
+            nparr = np.arange(1, 2 ** rank + 1, dtype='float64')
+            nparr = nparr.reshape((2,) * rank)
+            sarr = solvcon.SimpleArrayFloat64(array=nparr)
+            for weight_rank in range(1, 6):
+                with self.subTest(rank=rank, weight_rank=weight_rank):
+                    weights = np.arange(2 ** weight_rank, 0, -1,
+                                        dtype='float64')
+                    weights = weights.reshape((2,) * weight_rank)
+                    sweights = solvcon.SimpleArrayFloat64(array=weights)
+                    if rank == weight_rank:
+                        self.assertAlmostEqual(
+                            np.average(nparr, weights=weights),
+                            sarr.average(weight=sweights))
+                    else:
+                        with self.assertRaisesRegex(
+                                RuntimeError,
+                                r'SimpleArray::average\(\): weight shape '
+                                r'does not match array shape'):
+                            sarr.average(weight=sweights)
+
+    def test_average_weight_shape_mismatch(self):
+        shapes = (
+            ((2,), (3,)),
+            ((2, 3), (3, 2)),
+            ((2, 3, 4), (2, 4, 3)),
+            ((2, 3, 4, 5), (2, 3, 5, 4)),
+            ((2, 3, 4, 5, 6), (2, 3, 4, 6, 5)),
+        )
+        for shape, weight_shape in shapes:
+            with self.subTest(shape=shape, weight_shape=weight_shape):
+                nparr = np.ones(shape, dtype='float64')
+                sarr = solvcon.SimpleArrayFloat64(array=nparr)
+                weights = np.ones(weight_shape, dtype='float64')
+                sweights = solvcon.SimpleArrayFloat64(array=weights)
+                with self.assertRaisesRegex(
+                        RuntimeError,
+                        r'SimpleArray::average\(\): weight shape does not '
+                        r'match array shape'):
+                    sarr.average(weight=sweights)
+
     def test_average_with_axis(self):
         nparr = np.arange(120, dtype='float64').reshape((4, 5, 6))
         sarr = solvcon.SimpleArrayFloat64(array=nparr)
