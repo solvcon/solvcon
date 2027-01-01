@@ -3540,6 +3540,48 @@ class SimpleArrayCalculatorsTC(unittest.TestCase):
         self.assertEqual(solvcon.SimpleArrayFloat64(array=nparr[:1]).std(),
                          0.0)
 
+    def test_var_std_large_offset(self):
+        # Subtracting n * mean**2 from the sum of squares loses the whole
+        # spread when the offset dwarfs it; see issue #1522.
+        nparr = np.array([1e9, 1e9 + 1, 1e9 + 2], dtype='float64')
+        sarr = solvcon.SimpleArrayFloat64(array=nparr)
+        self.assertEqual(sarr.var(), np.var(nparr))
+        self.assertEqual(sarr.std(), np.std(nparr))
+
+        nparr = np.array([1e4, 1e4 + 1, 1e4 + 2], dtype='float32')
+        sarr = solvcon.SimpleArrayFloat32(array=nparr)
+        self.assertAlmostEqual(sarr.var(), np.var(nparr), places=6)
+        self.assertAlmostEqual(sarr.std(), np.std(nparr), places=6)
+
+    def test_var_std_constant(self):
+        nparr = np.full(5, 1e9 + 0.5, dtype='float64')
+        sarr = solvcon.SimpleArrayFloat64(array=nparr)
+        self.assertEqual(sarr.var(), 0.0)
+        self.assertEqual(sarr.std(), 0.0)
+        self.assertEqual(sarr.var(ddof=1), np.var(nparr, ddof=1))
+
+    def test_var_std_large_offset_ddof(self):
+        nparr = np.arange(10, dtype='float64') + 1e9
+        sarr = solvcon.SimpleArrayFloat64(array=nparr)
+        for ddof in (0, 1, 2):
+            self.assertEqual(sarr.var(ddof=ddof), np.var(nparr, ddof=ddof))
+            self.assertEqual(sarr.std(ddof=ddof), np.std(nparr, ddof=ddof))
+
+    def test_var_std_large_offset_strided(self):
+        nparr = np.arange(24, dtype='float64').reshape((2, 3, 4)) + 1e9
+        nparr = nparr[::2, ::2, ::2]
+        sarr = solvcon.SimpleArrayFloat64(array=nparr)
+        self.assertEqual(sarr.var(), np.var(nparr))
+        self.assertEqual(sarr.std(), np.std(nparr))
+
+    def test_var_std_large_offset_complex(self):
+        offset = np.arange(6, dtype='float64')
+        nparr = (1e9 + offset) + 1j * (1e9 - offset)
+        sarr = solvcon.SimpleArrayComplex128(array=nparr)
+        self.assertEqual(sarr.var(), np.var(nparr))
+        self.assertEqual(sarr.std(), np.std(nparr))
+        self.assertEqual(sarr.var(ddof=1), np.var(nparr, ddof=1))
+
     def test_std_with_axis(self):
         nparr = np.arange(120, dtype='float64').reshape((4, 5, 6))
         sarr = solvcon.SimpleArrayFloat64(array=nparr)

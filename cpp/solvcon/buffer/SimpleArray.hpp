@@ -723,11 +723,23 @@ public:
         shape_type sidx = range.first();
         value_type const mu = athis->mean();
         real_type acc = 0;
+        // Accumulate squared deviations for floating-point and complex
+        // values: subtracting n * mu^2 from the sum of squares cancels the
+        // variance away when the mean is large relative to the spread.
         if constexpr (is_complex_v<value_type>)
         {
             do
             {
-                acc += athis->at(sidx).norm();
+                acc += (athis->at(sidx) - mu).norm();
+            } while (range.next(sidx));
+        }
+        else if constexpr (std::is_floating_point_v<std::remove_cv_t<value_type>> ||
+                           std::is_same_v<std::remove_cv_t<value_type>, Float16>)
+        {
+            do
+            {
+                value_type const dev = athis->at(sidx) - mu;
+                acc += dev * dev;
             } while (range.next(sidx));
         }
         else
@@ -737,13 +749,6 @@ public:
                 value_type const value = athis->at(sidx);
                 acc += value * value;
             } while (range.next(sidx));
-        }
-        if constexpr (is_complex_v<value_type>)
-        {
-            acc -= n * mu.norm();
-        }
-        else
-        {
             // Cast the result, not the count: the compound assignment
             // already performed this conversion, and narrowing `n` first
             // would move the product into a signed type that overflows
